@@ -1,0 +1,11 @@
+# User-specific config, usage stats & cached app icons
+deck_config.json
+deck_usage.json
+deck_apps.json
+icon_cache/
+
+# Python cache & update scratch
+__pycache__/
+*.py[cod]
+*.tmp
+_update_tmp/

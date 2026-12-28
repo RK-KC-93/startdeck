@@ -1,0 +1,66 @@
+name: Production Release
+
+on:
+  schedule:
+    - cron: '0 12 1 * *' # Monthly on the 1st at 12:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-prod:
+    runs-on: windows-latest
+    if: github.ref == 'refs/heads/prod' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout prod
+        uses: actions/checkout@v4
+        with:
+          ref: prod
+
+      - name: Set release channel
+        shell: pwsh
+        run: |
+          (Get-Content version.py) -replace 'CHANNEL = ".*"', 'CHANNEL = "release"' | Set-Content version.py
+
+      - name: Compile C# helpers
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /optimize+ /out:libs\audio_helper.exe audio_helper.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $refs = Get-ChildItem libs\*.dll | ForEach-Object { "/reference:$($_.FullName)" }
+          & $csc /nologo /optimize+ $refs /out:libs\sensor_helper.exe sensor_helper.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Read version & check existing tag
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import version; print(version.VERSION)"
+          $tag = "v$v"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          $exists = git ls-remote --tags origin "refs/tags/$tag"
+          "exists=$([bool]$exists)" >> $env:GITHUB_OUTPUT
+
+      - name: Package StartDeck zip
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        run: |
+          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\StartDeck" -Force
+          $items = @("deck.py", "deck_tray.py", "editor_ui.py", "updater.py", "version.py", "requirements.txt", "README.md", "LICENSE", "Start Deck Tray.bat", "StartDeck.bat", "sensor_helper.cs", "audio_helper.cs", "libs")
+          foreach ($it in $items) {
+            if (Test-Path $it) { Copy-Item $it -Destination $stage -Recurse -Force }
+          }
+          Compress-Archive -Path "$stage\*" -DestinationPath "StartDeck-v${{ steps.ver.outputs.version }}.zip" -Force
+
+      - name: Publish GitHub Release
+        if: steps.ver.outputs.exists == 'False'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "StartDeck ${{ steps.ver.outputs.tag }}"
+          prerelease: false
+          generate_release_notes: true
+          files: StartDeck-v${{ steps.ver.outputs.version }}.zip

@@ -1,0 +1,22 @@
+import re
+
+APP_NAME = "StartDeck"
+VERSION = "0.0.1+1"
+CHANNEL = "prerelease"  # "prerelease" (staging) or "release" (prod)
+GITHUB_REPO = "RK-KC-93/startdeck"
+
+
+def parse_version(tag):
+    """Parse version string like 'v0.0.1+1' or '0.1.0' into a comparable 4-tuple."""
+    s = str(tag or "").strip()
+    if s.lower().startswith("v"):
+        s = s[1:]
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?", s)
+    if not m:
+        return (0, 0, 0, 0)
+    return (
+        int(m.group(1)),
+        int(m.group(2)),
+        int(m.group(3)),
+        int(m.group(4) or 0),
+    )
