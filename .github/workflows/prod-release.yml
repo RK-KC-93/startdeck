@@ -19,6 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: prod
+          fetch-depth: 20
 
       - name: Set release channel
         shell: pwsh
@@ -39,23 +40,50 @@ jobs:
         id: ver
         shell: pwsh
         run: |
-          $v = python -c "import version; print(version.VERSION)"
+          $m = Select-String -Path version.py -Pattern 'VERSION\s*=\s*"([^"]+)"'
+          if (-not $m) { throw "Could not parse VERSION from version.py" }
+          $v = $m.Matches[0].Groups[1].Value.Trim()
+          if (-not $v) { throw "Parsed VERSION is empty" }
           $tag = "v$v"
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
           $exists = git ls-remote --tags origin "refs/tags/$tag"
           "exists=$([bool]$exists)" >> $env:GITHUB_OUTPUT
 
-      - name: Package StartDeck zip
+      - name: Generate release notes & package zip
         if: steps.ver.outputs.exists == 'False'
         shell: pwsh
         run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $commits = (git log --pretty=format:"- %s (%h)" -n 15) -join "`n"
+          $notes = @"
+          ## StartDeck $tag (Stable Release)
+
+          > **Channel:** ``release`` &bull; **Branch:** ``prod`` &bull; **Commit:** ``$($env:GITHUB_SHA.Substring(0, 7))``
+
+          ### Highlights
+          - **Visual PC Layout Editor** (`http://127.0.0.1:8080/editor`): 1:1 scaled device preview (PlayBook, 10 popular tablets, 10 popular phones, custom sizes, Landscape/Portrait), per-row Flutter-style **Expanded (flex)** sizing, drag-and-drop tiles, most-used-first app picker, and **Browse .exe...** dialog.
+          - **Embedded Hardware & Audio**: Built-in `sensor_helper.exe` (CPU/GPU/VRAM temps, load, wattage, fan RPM, RAM) and 60 Hz WASAPI `audio_helper.exe` driving 3-layer glowing background sine waves.
+          - **Smart Clock**: Digital & Analog styles, live weather/temps, and automatic offline fallback when disconnected from PC.
+          - **Channel Auto-Updater**: Automatically checks stable `release` builds and preserves your `deck_config.json`, `deck_usage.json`, and `icon_cache/`.
+
+          ### Changes in This Release
+          $commits
+
+          ### Quick Install / Update
+          1. Download **`StartDeck-$tag.zip`** below and extract it (or click **Check Updates** in the tray / Layout Editor if already installed).
+          2. Install Python dependencies once: ``pip install -r requirements.txt``
+          3. Run **`Start Deck Tray.bat`** and open `http://<your-pc-ip>:8080` on your tablet.
+          "@
+          Set-Content -Path "$env:RUNNER_TEMP\release_notes.md" -Value $notes -Encoding UTF8
+
           $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\StartDeck" -Force
           $items = @("deck.py", "deck_tray.py", "editor_ui.py", "updater.py", "version.py", "requirements.txt", "README.md", "LICENSE", "Start Deck Tray.bat", "StartDeck.bat", "sensor_helper.cs", "audio_helper.cs", "libs")
           foreach ($it in $items) {
             if (Test-Path $it) { Copy-Item $it -Destination $stage -Recurse -Force }
           }
-          Compress-Archive -Path "$stage\*" -DestinationPath "StartDeck-v${{ steps.ver.outputs.version }}.zip" -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath "StartDeck-$tag.zip" -Force
 
       - name: Publish GitHub Release
         if: steps.ver.outputs.exists == 'False'
@@ -64,5 +92,5 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "StartDeck ${{ steps.ver.outputs.tag }}"
           prerelease: false
-          generate_release_notes: true
-          files: StartDeck-v${{ steps.ver.outputs.version }}.zip
+          body_path: ${{ runner.temp }}\release_notes.md
+          files: StartDeck-${{ steps.ver.outputs.tag }}.zip
