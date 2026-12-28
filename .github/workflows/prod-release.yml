@@ -1,6 +1,8 @@
 name: Production Release
 
 on:
+  push:
+    branches: [prod]
   schedule:
     - cron: '0 12 1 * *' # Monthly on the 1st at 12:00 UTC
   workflow_dispatch:
