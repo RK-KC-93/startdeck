@@ -11,7 +11,7 @@ import zipfile
 
 from version import CHANNEL, GITHUB_REPO, VERSION, parse_version
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 
 PRESERVE_NAMES = {
     "deck_config.json",
@@ -105,18 +105,22 @@ def check_for_update(repo=GITHUB_REPO, current_version=VERSION, channel=CHANNEL)
 
 
 def spawn_apply_update(download_url):
-    """Launch updater.py --apply in a detached process so tray/server can exit cleanly."""
+    """Launch updater in a detached process so tray/server can exit cleanly."""
     if not download_url:
         return False
-    exe_dir = os.path.dirname(sys.executable)
-    exe_name = os.path.basename(sys.executable).replace("pythonw", "python")
-    candidate = os.path.join(exe_dir, exe_name)
-    py_exe = candidate if os.path.exists(candidate) else sys.executable
     flags = 0
     if os.name == "nt":
         flags = subprocess.CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0)
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--apply-update", download_url]
+    else:
+        exe_dir = os.path.dirname(sys.executable)
+        exe_name = os.path.basename(sys.executable).replace("pythonw", "python")
+        candidate = os.path.join(exe_dir, exe_name)
+        py_exe = candidate if os.path.exists(candidate) else sys.executable
+        cmd = [py_exe, os.path.abspath(__file__), "--apply", download_url]
     subprocess.Popen(
-        [py_exe, os.path.abspath(__file__), "--apply", download_url],
+        cmd,
         cwd=SCRIPT_DIR,
         creationflags=flags,
         close_fds=True,
@@ -176,6 +180,36 @@ def apply_update(download_url):
             if os.path.exists(os.path.join(candidate, "deck.py")):
                 src_root = candidate
 
+        if getattr(sys, "frozen", False):
+            # In frozen StartDeck.exe mode, hand off replacement to a detached temp PowerShell script
+            ps1_path = os.path.join(tmp_dir, "finish_update.ps1")
+            src_esc = src_root.replace("'", "''")
+            dst_esc = SCRIPT_DIR.replace("'", "''")
+            tmp_esc = tmp_dir.replace("'", "''")
+            ps1 = (
+                "Get-Process StartDeck,sensor_helper,audio_helper -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+                "Start-Sleep -Milliseconds 1200\n"
+                f"$src = '{src_esc}'\n"
+                f"$dst = '{dst_esc}'\n"
+                "$skip = @('deck_config.json','deck_usage.json','deck_apps.json','icon_cache')\n"
+                "Get-ChildItem -LiteralPath $src -Force | ForEach-Object {\n"
+                "  if ($skip -contains $_.Name) { return }\n"
+                "  Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force\n"
+                "}\n"
+                "$exe = Join-Path $dst 'StartDeck.exe'\n"
+                "if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $dst }\n"
+                f"Start-Sleep -Seconds 2; Remove-Item -LiteralPath '{tmp_esc}' -Recurse -Force -ErrorAction SilentlyContinue\n"
+            )
+            with open(ps1_path, "w", encoding="utf-8") as f:
+                f.write(ps1)
+            flags = subprocess.CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1_path],
+                creationflags=flags,
+                close_fds=True,
+            )
+            return
+
         _stop_running_deck()
         _copy_tree(src_root, SCRIPT_DIR)
 
@@ -187,7 +221,8 @@ def apply_update(download_url):
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not getattr(sys, "frozen", False):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

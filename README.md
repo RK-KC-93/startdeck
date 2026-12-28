@@ -17,14 +17,19 @@ Turn any BlackBerry PlayBook, Android tablet, iPad, or phone browser into a cust
   - `release` builds check stable GitHub Releases only (`prod`).
   - Preserves your `deck_config.json`, `deck_usage.json`, and `icon_cache/` across updates.
 
-## Quick Start
+## Quick Start (Windows App)
+
+1. Download **`StartDeck-v*-win64.zip`** from [Releases](https://github.com/RK-KC-93/startdeck/releases) and extract it.
+2. Double-click **`StartDeck.exe`** to launch silently to your Windows system tray (no Python install required!).
+3. Right-click the tray icon → **Open Layout Editor** on your PC, and open `http://<your-pc-ip>:8080` on your tablet.
+
+### Run from Source (Developers)
 
 1. Install Python dependencies:
    ```powershell
    pip install -r requirements.txt
    ```
-2. Double-click `Start Deck Tray.bat` to launch silently to the Windows system tray.
-3. Right-click the tray icon → **Open Layout Editor** on your PC, and open `http://<your-pc-ip>:8080` on your tablet.
+2. Double-click `Start Deck Tray.bat` (or run `pythonw deck_tray.py`).
 
 ## Branch & Release Workflow
 

@@ -15,6 +15,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -125,7 +126,7 @@ APP_LABELS = {
     "antigravity": "Antigravity",
 }
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 SLOTS_FILE = os.path.join(SCRIPT_DIR, "deck_apps.json")
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "deck_config.json")
 USAGE_FILE = os.path.join(SCRIPT_DIR, "deck_usage.json")
@@ -3606,7 +3607,7 @@ class DeckServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-if __name__ == "__main__":
+def run_server():
     _load_usage()
     _load_slots()
     load_config()
@@ -3617,3 +3618,7 @@ if __name__ == "__main__":
     threading.Thread(target=_poller_loop, daemon=True).start()
     print(f"PlayBook Stream Deck running at http://{_get_lan_ip()}:8080 (Editor: http://127.0.0.1:8080/editor)")
     DeckServer(("0.0.0.0", 8080), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    run_server()

@@ -16,6 +16,17 @@ from PIL import Image, ImageDraw
 import updater
 from version import CHANNEL, VERSION
 
+if "--server" in sys.argv:
+    import deck
+    deck.run_server()
+    sys.exit(0)
+
+if "--apply-update" in sys.argv:
+    idx = sys.argv.index("--apply-update")
+    if idx + 1 < len(sys.argv):
+        updater.apply_update(sys.argv[idx + 1])
+    sys.exit(0)
+
 # Single-instance guard (prevents more than one tray icon running)
 MUTEX_NAME = "Global\\PlayBookStreamDeckTray"
 _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
@@ -23,7 +34,7 @@ ERROR_ALREADY_EXISTS = 183
 if ctypes.windll.kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
     sys.exit(0)
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SCRIPT_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DECK_SCRIPT = os.path.join(SCRIPT_DIR, "deck.py")
 
 proc = None
@@ -72,14 +83,18 @@ def _write_to_ui(entry):
 def start_server():
     global proc
     stop_server()
-    exe_dir = os.path.dirname(sys.executable)
-    exe_name = os.path.basename(sys.executable).replace("pythonw", "python")
-    candidate = os.path.join(exe_dir, exe_name)
-    py_exe = candidate if os.path.exists(candidate) else sys.executable
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--server"]
+    else:
+        exe_dir = os.path.dirname(sys.executable)
+        exe_name = os.path.basename(sys.executable).replace("pythonw", "python")
+        candidate = os.path.join(exe_dir, exe_name)
+        py_exe = candidate if os.path.exists(candidate) else sys.executable
+        cmd = [py_exe, DECK_SCRIPT]
     proc = subprocess.Popen(
-        [py_exe, DECK_SCRIPT],
+        cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

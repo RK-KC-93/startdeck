@@ -21,20 +21,10 @@ jobs:
           ref: staging
           fetch-depth: 20
 
-      - name: Set prerelease channel
-        shell: pwsh
-        run: |
-          (Get-Content version.py) -replace 'CHANNEL = ".*"', 'CHANNEL = "prerelease"' | Set-Content version.py
-
-      - name: Compile C# helpers
-        shell: pwsh
-        run: |
-          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-          & $csc /nologo /optimize+ /out:libs\audio_helper.exe audio_helper.cs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $refs = Get-ChildItem libs\*.dll | ForEach-Object { "/reference:$($_.FullName)" }
-          & $csc /nologo /optimize+ $refs /out:libs\sensor_helper.exe sensor_helper.cs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Read version & check existing tag
         id: ver
@@ -50,11 +40,52 @@ jobs:
           $exists = git ls-remote --tags origin "refs/tags/$tag"
           "exists=$([bool]$exists)" >> $env:GITHUB_OUTPUT
 
-      - name: Generate release notes & package zip
+      - name: Install build dependencies
         if: steps.ver.outputs.exists == 'False'
         shell: pwsh
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Set prerelease channel & generate icon
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        run: |
+          (Get-Content version.py) -replace 'CHANNEL = ".*"', 'CHANNEL = "prerelease"' | Set-Content version.py
+          python -c "from PIL import Image, ImageDraw; img = Image.new('RGBA', (64,64), (15,23,42,255)); d = ImageDraw.Draw(img); [d.rounded_rectangle([c,r,c+12,r+12], radius=3, fill=(56,189,248,255)) for r in (10,26,42) for c in (10,26,42)]; img.save('startdeck.ico', format='ICO', sizes=[(64,64),(32,32),(16,16)])"
+
+      - name: Compile C# helpers
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /optimize+ /out:libs\audio_helper.exe audio_helper.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $refs = Get-ChildItem libs\*.dll | ForEach-Object { "/reference:$($_.FullName)" }
+          & $csc /nologo /optimize+ $refs /out:libs\sensor_helper.exe sensor_helper.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build StartDeck.exe & package zip
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name StartDeck --icon startdeck.ico `
+            --hidden-import winrt.windows.media.control `
+            --hidden-import winrt.windows.storage.streams `
+            --hidden-import pystray._win32 `
+            deck_tray.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Copy-Item libs -Destination dist\StartDeck\libs -Recurse -Force
+          Copy-Item LICENSE, README.md -Destination dist\StartDeck\ -Force
+
+          $tag = "${{ steps.ver.outputs.tag }}"
+          Compress-Archive -Path "dist\StartDeck\*" -DestinationPath "StartDeck-$tag-win64.zip" -Force
+
+      - name: Generate release notes
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        run: |
           $tag = "${{ steps.ver.outputs.tag }}"
           $commits = (git log --pretty=format:"- %s (%h)" -n 15) -join "`n"
           $notes = @"
@@ -63,6 +94,7 @@ jobs:
           > **Channel:** ``prerelease`` &bull; **Branch:** ``staging`` &bull; **Commit:** ``$($env:GITHUB_SHA.Substring(0, 7))``
 
           ### Highlights
+          - **Standalone Windows App (`StartDeck.exe`)**: No Python or ``.bat`` scripts required—just extract and run ``StartDeck.exe``.
           - **Visual PC Layout Editor** (`http://127.0.0.1:8080/editor`): 1:1 scaled device preview (PlayBook, 10 popular tablets, 10 popular phones, custom sizes, Landscape/Portrait), per-row Flutter-style **Expanded (flex)** sizing, drag-and-drop tiles, most-used-first app picker, and **Browse .exe...** dialog.
           - **Embedded Hardware & Audio**: Built-in `sensor_helper.exe` (CPU/GPU/VRAM temps, load, wattage, fan RPM, RAM) and 60 Hz WASAPI `audio_helper.exe` driving 3-layer glowing background sine waves.
           - **Smart Clock**: Digital & Analog styles, live weather/temps, and automatic offline fallback when disconnected from PC.
@@ -72,18 +104,11 @@ jobs:
           $commits
 
           ### Quick Install / Update
-          1. Download **`StartDeck-$tag.zip`** below and extract it (or click **Check Updates** in the tray / Layout Editor if already installed).
-          2. Install Python dependencies once: ``pip install -r requirements.txt``
-          3. Run **`Start Deck Tray.bat`** and open `http://<your-pc-ip>:8080` on your tablet.
+          1. Download **`StartDeck-$tag-win64.zip`** below and extract it anywhere (e.g. `Desktop\StartDeck`).
+          2. Double-click **`StartDeck.exe`** — it launches silently to your Windows system tray!
+          3. Right-click the tray icon → **Open Layout Editor**, and open `http://<your-pc-ip>:8080` on your tablet.
           "@
           Set-Content -Path "$env:RUNNER_TEMP\release_notes.md" -Value $notes -Encoding UTF8
-
-          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\StartDeck" -Force
-          $items = @("deck.py", "deck_tray.py", "editor_ui.py", "updater.py", "version.py", "requirements.txt", "README.md", "LICENSE", "Start Deck Tray.bat", "StartDeck.bat", "sensor_helper.cs", "audio_helper.cs", "libs")
-          foreach ($it in $items) {
-            if (Test-Path $it) { Copy-Item $it -Destination $stage -Recurse -Force }
-          }
-          Compress-Archive -Path "$stage\*" -DestinationPath "StartDeck-$tag.zip" -Force
 
       - name: Publish GitHub Pre-release
         if: steps.ver.outputs.exists == 'False'
@@ -93,4 +118,4 @@ jobs:
           name: "StartDeck ${{ steps.ver.outputs.tag }} (Staging)"
           prerelease: true
           body_path: ${{ runner.temp }}\release_notes.md
-          files: StartDeck-${{ steps.ver.outputs.tag }}.zip
+          files: StartDeck-${{ steps.ver.outputs.tag }}-win64.zip
