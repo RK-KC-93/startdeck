@@ -51,7 +51,10 @@ jobs:
         if: steps.ver.outputs.exists == 'False'
         shell: pwsh
         run: |
-          (Get-Content version.py) -replace 'CHANNEL = ".*"', 'CHANNEL = "release"' | Set-Content version.py
+          (Get-Content version.py) -replace 'CHANNEL = "[^"]*"', 'CHANNEL = "release"' | Set-Content version.py
+          python -m py_compile version.py updater.py deck.py editor_ui.py deck_tray.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import version; print('VER:', version.VERSION, version.CHANNEL)"
           python -c "from PIL import Image, ImageDraw; img = Image.new('RGBA', (64,64), (15,23,42,255)); d = ImageDraw.Draw(img); [d.rounded_rectangle([c,r,c+12,r+12], radius=3, fill=(56,189,248,255)) for r in (10,26,42) for c in (10,26,42)]; img.save('startdeck.ico', format='ICO', sizes=[(64,64),(32,32),(16,16)])"
 
       - name: Compile C# helpers
