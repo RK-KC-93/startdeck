@@ -68,6 +68,18 @@ jobs:
           & $csc /nologo /optimize+ $refs /out:libs\sensor_helper.exe sensor_helper.cs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build Android companion APK
+        if: steps.ver.outputs.exists == 'False'
+        shell: pwsh
+        env:
+          APK_KEYSTORE_B64: ${{ secrets.PROD_APK_KEYSTORE_B64 }}
+          APK_KEYSTORE_PASS: ${{ secrets.PROD_APK_KEYSTORE_PASS }}
+          APK_KEY_ALIAS: ${{ secrets.PROD_APK_KEY_ALIAS }}
+          APK_KEY_PASS: ${{ secrets.PROD_APK_KEY_PASS }}
+        run: |
+          .\android\build_apk.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build StartDeck.exe & package zip
         if: steps.ver.outputs.exists == 'False'
         shell: pwsh

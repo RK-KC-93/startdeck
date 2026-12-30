@@ -1,7 +1,7 @@
 import re
 
 APP_NAME = "StartDeck"
-VERSION = "0.0.1+3"
+VERSION = "0.0.1+4"
 CHANNEL = "prerelease"
 GITHUB_REPO = "RK-KC-93/startdeck"
 
@@ -20,3 +20,8 @@ def parse_version(tag):
         int(m.group(3)),
         int(m.group(4) or 0),
     )
+
+
+def apk_version_code(tag=None):
+    maj, mn, pat, bld = parse_version(tag or VERSION)
+    return maj * 1000000 + mn * 10000 + pat * 100 + bld

@@ -9,3 +9,18 @@ __pycache__/
 *.py[cod]
 *.tmp
 _update_tmp/
+
+# Local PyInstaller / release build artifacts
+build/
+dist/
+*.spec
+startdeck.ico
+StartDeck-*.zip
+
+# Android build artifacts
+android/build/
+android/*.keystore
+libs/StartDeck.apk
+android/STAGING_SECRETS_TO_ADD.txt
+android/startdeck-staging.pass
+libs/StartDeck.apk.idsig

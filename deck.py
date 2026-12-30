@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.request
+import uuid
 import winreg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,12 +27,12 @@ from PIL import Image
 
 from editor_ui import EDITOR_HTML
 import updater
-from version import CHANNEL, VERSION
+from version import CHANNEL, VERSION, apk_version_code
 
 BOOT_ID = str(int(time.time()))
 
-# Network security: only allow localhost and the PlayBook tablet
-ALLOWED_IPS = {"127.0.0.1", "192.168.0.132"}
+# Network security: allow localhost by default (plus LAN/allowed_ips from config)
+ALLOWED_IPS = {"127.0.0.1", "::1"}
 
 # Try localhost first, fall back to LAN IP
 LHM_URLS = [
@@ -375,6 +376,86 @@ def _get_lan_ip():
         return "127.0.0.1"
 
 
+PC_HOST = socket.gethostname()
+
+
+def _get_lan_mac(lan_ip=None):
+    target_ip = lan_ip or _get_lan_ip()
+    try:
+        out = subprocess.check_output(
+            ["ipconfig", "/all"],
+            text=True,
+            errors="ignore",
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            timeout=5,
+        )
+        cur_mac = ""
+        for line in out.splitlines():
+            m = re.search(r"Physical Address[\s.]*:\s*([0-9A-Fa-f-]{17})", line)
+            if m:
+                cur_mac = m.group(1).replace("-", ":").upper()
+            elif target_ip and target_ip in line and cur_mac:
+                return cur_mac
+            elif line.strip() == "":
+                cur_mac = ""
+    except Exception:
+        pass
+    node = uuid.getnode()
+    if (node >> 40) % 2 == 0:
+        return ":".join(f"{(node >> ele) & 0xff:02X}" for ele in range(40, -1, -8))
+    return ""
+
+
+PC_MAC = _get_lan_mac()
+
+
+def _apk_path():
+    for p in (
+        os.path.join(SCRIPT_DIR, "libs", "StartDeck.apk"),
+        os.path.join(SCRIPT_DIR, "StartDeck.apk"),
+    ):
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def _udp_beacon_loop():
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind(("0.0.0.0", 8081))
+        sock.settimeout(2.5)
+    except Exception as e:
+        print("UDP beacon unavailable:", e)
+        if sock:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        return
+    while True:
+        payload = json.dumps({
+            "app": "StartDeck",
+            "host": PC_HOST,
+            "ip": _get_lan_ip(),
+            "port": 8080,
+            "mac": PC_MAC,
+        }).encode("utf-8")
+        try:
+            data, addr = sock.recvfrom(256)
+            if b"STARTDECK_DISCOVER" in data:
+                sock.sendto(payload, addr)
+        except socket.timeout:
+            try:
+                sock.sendto(payload, ("255.255.255.255", 8081))
+            except Exception:
+                pass
+        except Exception:
+            time.sleep(1.0)
+
+
 def _parse_hotkey_str(expr):
     if not expr:
         return []
@@ -418,8 +499,8 @@ def _ensure_icon_for_target(target, label=""):
 
 def default_config():
     return {
-        "allowed_ips": ["127.0.0.1", "192.168.0.132"],
-        "allow_lan": False,
+        "allowed_ips": ["127.0.0.1"],
+        "allow_lan": True,
         "auto_update": True,
         "spacing": 8,
         "radius": 16,
@@ -541,7 +622,7 @@ def _sanitize_config(raw):
     if "127.0.0.1" not in ips:
         ips.insert(0, "127.0.0.1")
     d["allowed_ips"] = ips
-    d["allow_lan"] = bool(raw.get("allow_lan", False))
+    d["allow_lan"] = bool(raw.get("allow_lan", True))
     d["auto_update"] = bool(raw.get("auto_update", True))
     try:
         d["spacing"] = max(2, min(24, int(raw.get("spacing", 8))))
@@ -1280,6 +1361,20 @@ def run_command(cmd):
     if cmd == "display_off":
         user32.SendMessageW(0xFFFF, 0x0112, 0xF170, 2)
         print("System: display_off")
+        return True, ""
+    if cmd == "shutdown":
+        subprocess.Popen(
+            ["shutdown", "/s", "/t", "0"],
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        print("System: shutdown")
+        return True, ""
+    if cmd == "sleep":
+        subprocess.Popen(
+            ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        print("System: sleep")
         return True, ""
     return None, "Unknown command"
 
@@ -2172,11 +2267,71 @@ HTML = """<!DOCTYPE html>
   }
 
   .card.clk_wrap {
+    position: relative;
     width: 100%;
     height: 100%;
     background: rgba(14, 14, 18, 0.70);
     border: 1px solid #1e1e28;
     display: table;
+  }
+  .clk_apk_bar {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    text-align: center;
+    z-index: 4;
+  }
+  .clk_ver_bar {
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    text-align: center;
+    font-size: 11px;
+    color: #64748b;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .clk_apk_btn {
+    display: inline-block;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(14, 165, 233, 0.22);
+    border: 1px solid rgba(56, 189, 248, 0.65);
+    color: #e0f2fe;
+    font-size: 13px;
+    font-weight: bold;
+    text-decoration: none;
+  }
+  .clk_pwr_btn {
+    width: 100%;
+    height: 100%;
+    display: block;
+    border-radius: 14px;
+    background: rgba(239, 68, 68, 0.24);
+    border: 1px solid rgba(248, 113, 113, 0.60);
+    color: #fecaca;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  .clk_pwr_btn.armed {
+    background: rgba(245, 158, 11, 0.28);
+    border-color: #fbbf24;
+    color: #fef3c7;
+  }
+  .clk_wake_btn {
+    width: 100%;
+    height: 100%;
+    display: block;
+    border-radius: 14px;
+    background: rgba(16, 185, 129, 0.26);
+    border: 1px solid rgba(52, 211, 153, 0.65);
+    color: #d1fae5;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
   }
 
   td.btn { cursor: pointer; border: 2px solid #2d3246; }
@@ -2394,8 +2549,16 @@ HTML = """<!DOCTYPE html>
             </table>
           </div>
         </div>
+        <div class="deck_row" id="row_clock_pwr" style="display:none;">
+          <button class="clk_pwr_btn" id="clk_btn_shutdown" type="button" onclick="clkPowerOff(event)">Power Off PC</button>
+          <button class="clk_wake_btn" id="clk_btn_wake" type="button" onclick="clkWakePc(event)" style="display:none;">Power On PC</button>
+        </div>
         <div class="deck_row" id="row_clock_main" style="display:none;">
           <div class="card clk_wrap" id="clk_card">
+            <div class="clk_ver_bar" id="clk_ver_bar"></div>
+            <div class="clk_apk_bar" id="clk_apk_bar" style="display:none;">
+              <a class="clk_apk_btn" id="clk_apk_btn" href="/download/startdeck.apk" onclick="if(event.stopPropagation)event.stopPropagation();">Download Android App</a>
+            </div>
             <div class="clock_box" onclick="goHomeTab()">
               <div id="clk_analog_wrap" style="display:none;">
                 <svg id="clk_analog_svg" viewBox="0 0 200 200" style="width:190px;height:190px;display:block;margin:0 auto 8px auto;">
@@ -2481,6 +2644,9 @@ var tabBeforeOffline = "home";
 var failCount = 0;
 var isOffline = false;
 var statusTimer = null;
+var pcInfo = null;
+var shutdownArmed = false;
+var shutdownTimer = null;
 
 var statMode = {cpu: 0, gpu: 0, vram: 0};
 var pomoSecs = 25 * 60;
@@ -2597,17 +2763,26 @@ function layoutRows() {
   var sp = (layoutCfg && layoutCfg.spacing) ? layoutCfg.spacing : 8;
   if (currentTab === "__screensaver__") {
     var sv = (layoutCfg && layoutCfg.screensaver) || {};
+    var cpwr = document.getElementById("row_clock_pwr");
     var cm = document.getElementById("row_clock_main");
     var cp = document.getElementById("row_clock_play");
+    var remH = H;
+    if (cpwr && cpwr.style.display !== "none") {
+      var navEl = document.getElementById("nav_row");
+      var pwrH = (navEl && navEl.offsetHeight > 36) ? navEl.offsetHeight : Math.max(48, Math.floor(H * 0.12));
+      cpwr.style.height = pwrH + "px";
+      cpwr.style.marginBottom = sp + "px";
+      remH = Math.max(0, H - pwrH - sp);
+    }
     if (sv.show_player !== false) {
-      var playH = Math.floor((H - sp) * 0.24);
-      var mainH = Math.max(0, H - sp - playH);
+      var playH = Math.floor((remH - sp) * 0.24);
+      var mainH = Math.max(0, remH - sp - playH);
       cm.style.height = mainH + "px";
       cm.style.marginBottom = sp + "px";
       cp.style.height = playH + "px";
       cp.style.marginBottom = "0px";
     } else {
-      cm.style.height = H + "px";
+      cm.style.height = remH + "px";
       cm.style.marginBottom = "0px";
     }
     return;
@@ -2652,12 +2827,15 @@ function renderActiveTab() {
   document.getElementById("nowplay_card").style.borderRadius = rad;
   document.getElementById("clk_card").style.borderRadius = rad;
   document.getElementById("clk_play_card").style.borderRadius = rad;
+  document.getElementById("clk_btn_shutdown").style.borderRadius = rad;
+  document.getElementById("clk_btn_wake").style.borderRadius = rad;
 
   var rStats = document.getElementById("row_stats");
   var rNow = document.getElementById("row_nowplay");
   var sv = layoutCfg.screensaver || {};
   rStats.style.display = (!isSv && tab.show_stats) ? "block" : "none";
   rNow.style.display = (!isSv && tab.show_now_playing) ? "block" : "none";
+  if (!isSv) document.getElementById("row_clock_pwr").style.display = "none";
   document.getElementById("row_clock_main").style.display = isSv ? "block" : "none";
   document.getElementById("row_clock_play").style.display = (isSv && sv.show_player !== false) ? "block" : "none";
 
@@ -2670,6 +2848,7 @@ function renderActiveTab() {
     document.getElementById("clk_time").style.display = isAna ? "none" : "block";
     document.getElementById("clk_weather").style.display = (sv.show_widgets !== false && !isOffline) ? "block" : "none";
     document.getElementById("clk_temps").style.display = (sv.show_widgets !== false || isOffline) ? "inline-block" : "none";
+    updateClockBars();
     tickClockAndPomo();
     layoutRows();
     setTimeout(layoutRows, 60);
@@ -2803,6 +2982,115 @@ function renderActiveTab() {
   setTimeout(layoutRows, 60);
 }
 
+function isApkCapableAndroid() {
+  if (window.StartDeckNative) return false;
+  var ua = (navigator && navigator.userAgent) ? navigator.userAgent : "";
+  if (ua.indexOf("Android") === -1) return false;
+  if (ua.indexOf("PlayBook") !== -1 || ua.indexOf("BlackBerry") !== -1 || ua.indexOf("BB10") !== -1 || ua.indexOf("CrOS") !== -1) {
+    return false;
+  }
+  var m = ua.match(/Android\\s+(\\d+)/i);
+  if (m && parseInt(m[1], 10) < 7) return false;
+  return true;
+}
+
+function updateClockBars() {
+  var apkBar = document.getElementById("clk_apk_bar");
+  var verBar = document.getElementById("clk_ver_bar");
+  var pwrRow = document.getElementById("row_clock_pwr");
+  var shutBtn = document.getElementById("clk_btn_shutdown");
+  var wakeBtn = document.getElementById("clk_btn_wake");
+  var canWake = isOffline && !!(window.StartDeckNative && window.StartDeckNative.wakePc);
+  if (verBar) {
+    if (window.StartDeckNative && window.StartDeckNative.getVersionCode) {
+      var appVer = (window.StartDeckNative.getVersionName) ? window.StartDeckNative.getVersionName() : "";
+      var appCode = window.StartDeckNative.getVersionCode();
+      var pcPart = isOffline ? "PC Offline" : ("PC v" + ((pcInfo && pcInfo.apk_version) ? pcInfo.apk_version : "?"));
+      verBar.textContent = "App " + (appVer ? ("v" + appVer + " ") : "") + "(" + appCode + ") \u2022 " + pcPart;
+    } else {
+      verBar.textContent = (pcInfo && pcInfo.apk_version) ? ("StartDeck v" + pcInfo.apk_version) : "";
+    }
+  }
+  if (apkBar) {
+    var inAppUpd = !isOffline && pcInfo && pcInfo.apk_available && window.StartDeckNative && window.StartDeckNative.getVersionCode && pcInfo.apk_version_code > window.StartDeckNative.getVersionCode();
+    var showApk = !isOffline && pcInfo && pcInfo.apk_available && (inAppUpd || isApkCapableAndroid());
+    var apkBtn = document.getElementById("clk_apk_btn");
+    if (apkBtn) {
+      if (inAppUpd) {
+        apkBtn.textContent = "Update Android App (v" + (pcInfo.apk_version || "") + ")";
+        apkBtn.href = "#";
+        apkBtn.onclick = function(ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (window.StartDeckNative && window.StartDeckNative.triggerAppUpdate) {
+            window.StartDeckNative.triggerAppUpdate(location.protocol + "//" + location.host + "/download/startdeck.apk");
+          }
+          return false;
+        };
+      } else {
+        apkBtn.textContent = "Download Android App";
+        apkBtn.href = "/download/startdeck.apk";
+        apkBtn.onclick = function(ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+        };
+      }
+    }
+    apkBar.style.display = showApk ? "block" : "none";
+  }
+  if (pwrRow) {
+    var showPwrRow = (currentTab === "__screensaver__") && (!isOffline || canWake);
+    pwrRow.style.display = showPwrRow ? "block" : "none";
+  }
+  if (shutBtn) {
+    shutBtn.style.display = isOffline ? "none" : "block";
+  }
+  if (wakeBtn) {
+    wakeBtn.style.display = canWake ? "block" : "none";
+  }
+  if (currentTab === "__screensaver__") {
+    layoutRows();
+  }
+}
+
+function clkPowerOff(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  var btn = document.getElementById("clk_btn_shutdown");
+  if (shutdownArmed) {
+    shutdownArmed = false;
+    if (shutdownTimer) {
+      clearTimeout(shutdownTimer);
+      shutdownTimer = null;
+    }
+    if (btn) {
+      btn.textContent = "Powering Off...";
+      btn.className = "clk_pwr_btn";
+    }
+    hit("shutdown");
+    return;
+  }
+  shutdownArmed = true;
+  if (btn) {
+    btn.textContent = "Tap again to Power Off";
+    btn.className = "clk_pwr_btn armed";
+  }
+  shutdownTimer = setTimeout(function() {
+    shutdownArmed = false;
+    shutdownTimer = null;
+    var b2 = document.getElementById("clk_btn_shutdown");
+    if (b2) {
+      b2.textContent = "Power Off PC";
+      b2.className = "clk_pwr_btn";
+    }
+  }, 3000);
+}
+
+function clkWakePc(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (window.StartDeckNative && window.StartDeckNative.wakePc) {
+    var ok = window.StartDeckNative.wakePc((pcInfo && pcInfo.mac) ? pcInfo.mac : "");
+    showDialog("Wake PC", ok ? "Wake-on-LAN magic packet sent!" : "MAC address unavailable.");
+  }
+}
+
 function fetchLayout() {
   var x = new XMLHttpRequest();
   x.onreadystatechange = function() {
@@ -2811,7 +3099,25 @@ function fetchLayout() {
         var d = JSON.parse(x.responseText);
         if (d && d.tabs) {
           layoutCfg = d;
+          pcInfo = d.pc_info || null;
+          if (pcInfo && window.StartDeckNative && window.StartDeckNative.savePcInfo) {
+            try {
+              window.StartDeckNative.savePcInfo(
+                pcInfo.ip || "",
+                pcInfo.port || 8080,
+                pcInfo.mac || "",
+                pcInfo.host || ""
+              );
+              if (pcInfo.apk_available && pcInfo.apk_version_code && window.StartDeckNative.checkAppUpdate) {
+                window.StartDeckNative.checkAppUpdate(
+                  pcInfo.apk_version_code,
+                  location.protocol + "//" + location.host + "/download/startdeck.apk"
+                );
+              }
+            } catch (e2) {}
+          }
           renderActiveTab();
+          updateClockBars();
         }
       } catch (e) {}
     }
@@ -3073,6 +3379,11 @@ var wakeLockObj = null;
 
 function requestWakeLock() {
   try {
+    if (window.StartDeckNative && window.StartDeckNative.setKeepScreenOn) {
+      window.StartDeckNative.setKeepScreenOn(!isOffline);
+    }
+  } catch (e0) {}
+  try {
     if (navigator && navigator.wakeLock && navigator.wakeLock.request && !isOffline && !wakeLockObj) {
       navigator.wakeLock.request("screen").then(function(lock) {
         wakeLockObj = lock;
@@ -3086,6 +3397,11 @@ function requestWakeLock() {
 
 function releaseWakeLock() {
   try {
+    if (window.StartDeckNative && window.StartDeckNative.setKeepScreenOn) {
+      window.StartDeckNative.setKeepScreenOn(false);
+    }
+  } catch (e0) {}
+  try {
     if (wakeLockObj && wakeLockObj.release) {
       wakeLockObj.release();
     }
@@ -3098,6 +3414,7 @@ function enterOffline() {
   tabBeforeOffline = (currentTab && currentTab !== "__screensaver__") ? currentTab : "home";
   setTab("__screensaver__", true);
   releaseWakeLock();
+  updateClockBars();
   document.getElementById("clk_temps").textContent = "PC Offline \u2022 Waiting to reconnect...";
   document.getElementById("clk_temps").style.display = "inline-block";
   document.getElementById("clk_weather").style.display = "none";
@@ -3139,6 +3456,7 @@ function updateStatus() {
           isOffline = false;
           setTab(tabBeforeOffline, true);
           requestWakeLock();
+          updateClockBars();
         }
         latestData = d;
         if (d.config_rev && d.config_rev !== lastConfigRev) {
@@ -3379,20 +3697,18 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_address[0]
         with CONFIG_LOCK:
             allowed = set(CONFIG.get("allowed_ips", ["127.0.0.1"]))
-            allow_lan = bool(CONFIG.get("allow_lan", False))
-        ok = ip in allowed
+            allow_lan = bool(CONFIG.get("allow_lan", True))
+        ok = ip in allowed or ip in ("127.0.0.1", "::1")
         if not ok and allow_lan:
             try:
-                ok = ipaddress.ip_address(ip).is_private
+                addr = ipaddress.ip_address(ip)
+                ok = addr.is_private or addr.is_loopback
             except Exception:
                 ok = False
         if not ok:
             print("Blocked:", ip, self.path)
-            self.send_response(403)
-            self.send_header("Content-Length", "0")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
+            msg = f"Access denied for {ip}. On your PC, open http://127.0.0.1:8080/editor -> Network to enable local Wi-Fi access or add this IP."
+            self._send_bytes(403, "text/plain; charset=utf-8", msg.encode("utf-8"))
             return False
         return True
 
@@ -3425,6 +3741,15 @@ class Handler(BaseHTTPRequestHandler):
             "wave_bg": bool(CONFIG.get("wave_bg", True)),
             "screensaver": CONFIG.get("screensaver", default_config()["screensaver"]),
             "tabs": CONFIG.get("tabs", []),
+            "pc_info": {
+                "host": PC_HOST,
+                "ip": _get_lan_ip(),
+                "port": 8080,
+                "mac": PC_MAC,
+                "apk_available": bool(_apk_path()),
+                "apk_version": VERSION,
+                "apk_version_code": apk_version_code(),
+            },
         }
 
     def do_GET(self):
@@ -3461,6 +3786,20 @@ class Handler(BaseHTTPRequestHandler):
             with CONFIG_LOCK:
                 layout = self._public_layout_locked()
             self._send_bytes(200, "application/json", json.dumps(layout).encode("utf-8"))
+        elif self.path.startswith("/download/startdeck.apk"):
+            apk = _apk_path()
+            if not apk:
+                self._send_bytes(404, "text/plain", b"APK not found")
+                return
+            with open(apk, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Disposition", 'attachment; filename="StartDeck.apk"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.end_headers()
+            self.wfile.write(data)
         elif self.path.startswith("/audio"):
             with STATE_LOCK:
                 aud = list(STATE.get("audio") or [0] * 32)
@@ -3616,6 +3955,7 @@ def run_server():
     threading.Thread(target=_audio_helper_loop, daemon=True).start()
     threading.Thread(target=_weather_loop, daemon=True).start()
     threading.Thread(target=_poller_loop, daemon=True).start()
+    threading.Thread(target=_udp_beacon_loop, daemon=True).start()
     print(f"PlayBook Stream Deck running at http://{_get_lan_ip()}:8080 (Editor: http://127.0.0.1:8080/editor)")
     DeckServer(("0.0.0.0", 8080), Handler).serve_forever()
 
