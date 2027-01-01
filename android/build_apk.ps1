@@ -127,7 +127,8 @@ if (Test-Path $PassFile) {
 
 if ($env:APK_KEYSTORE_B64 -and $env:APK_KEYSTORE_B64.Trim().Length -gt 0) {
     $Keystore = Join-Path $BuildDir "ci-signing.keystore"
-    [IO.File]::WriteAllBytes($Keystore, [Convert]::FromBase64String($env:APK_KEYSTORE_B64.Trim()))
+    $cleanB64 = ($env:APK_KEYSTORE_B64 -replace '\s+', '')
+    [IO.File]::WriteAllBytes($Keystore, [Convert]::FromBase64String($cleanB64))
     $TempCiKeystore = $true
     if ($env:APK_KEYSTORE_PASS) { $KsPass = $env:APK_KEYSTORE_PASS }
     if ($env:APK_KEY_ALIAS) { $KsAlias = $env:APK_KEY_ALIAS }
