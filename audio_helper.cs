@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -42,6 +44,67 @@ namespace StartDeckAudio {
         int GetNextPacketSize(out uint pNumFramesInNextPacket);
     }
 
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioEndpointVolume {
+        [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
+        [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
+        [PreserveSig] int GetChannelCount(out uint pnChannelCount);
+        [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+        [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+        [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+        [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+        [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+        [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+        [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+        [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    }
+
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionManager2 {
+        [PreserveSig] int GetAudioSessionControl(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr SessionControl);
+        [PreserveSig] int GetSimpleAudioVolume(IntPtr AudioSessionGuid, uint StreamFlags, out IntPtr AudioVolume);
+        [PreserveSig] int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+    }
+
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionEnumerator {
+        [PreserveSig] int GetCount(out int SessionCount);
+        [PreserveSig] int GetSession(int SessionIndex, out IAudioSessionControl Session);
+    }
+
+    [ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionControl {
+        [PreserveSig] int GetState(out int pRetVal);
+    }
+
+    [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAudioSessionControl2 {
+        [PreserveSig] int GetState(out int pRetVal);
+        [PreserveSig] int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+        [PreserveSig] int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+        [PreserveSig] int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+        [PreserveSig] int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, ref Guid EventContext);
+        [PreserveSig] int GetGroupingParam(out Guid pRetVal);
+        [PreserveSig] int SetGroupingParam(ref Guid Override, ref Guid EventContext);
+        [PreserveSig] int RegisterAudioSessionNotification(IntPtr NewNotifications);
+        [PreserveSig] int UnregisterAudioSessionNotification(IntPtr NewNotifications);
+        [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+        [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+        [PreserveSig] int GetProcessId(out uint pRetVal);
+        [PreserveSig] int IsSystemSoundsSession();
+        [PreserveSig] int SetDuckingPreference([MarshalAs(UnmanagedType.Bool)] bool optOut);
+    }
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface ISimpleAudioVolume {
+        [PreserveSig] int SetMasterVolume(float fLevel, ref Guid EventContext);
+        [PreserveSig] int GetMasterVolume(out float pfLevel);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid EventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct WAVEFORMATEX {
         public ushort wFormatTag;
@@ -60,11 +123,164 @@ namespace StartDeckAudio {
         private const int AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
         private const uint CLSCTX_ALL = 23;
         private static volatile bool _running = true;
+        private static readonly object _outLock = new object();
+        private static readonly object _volLock = new object();
+        private static IAudioEndpointVolume _epVol = null;
+        private static IAudioSessionManager2 _sessMgr = null;
+        private static int _lastVol = -1;
+        private static int _lastMuted = -1;
+        private static string _lastAppVolJson = "";
 
         private static readonly double[] _hann = new double[FFT_SIZE];
         private static readonly float[] _ring = new float[FFT_SIZE];
         private static int _ringPos = 0;
         private static readonly double[] _smooth = new double[BANDS];
+
+        private static void EmitVolume(bool force) {
+            try {
+                float scalar = 0f;
+                bool muted = false;
+                lock (_volLock) {
+                    if (_epVol == null) return;
+                    if (_epVol.GetMasterVolumeLevelScalar(out scalar) != 0) return;
+                    if (_epVol.GetMute(out muted) != 0) return;
+                }
+                int lvl = Math.Max(0, Math.Min(100, (int)Math.Round(scalar * 100.0f)));
+                int m = muted ? 1 : 0;
+                if (force || lvl != _lastVol || m != _lastMuted) {
+                    _lastVol = lvl;
+                    _lastMuted = m;
+                    lock (_outLock) {
+                        Console.WriteLine("V " + lvl + " " + m);
+                    }
+                }
+            } catch {}
+        }
+
+        private class AppVolAgg {
+            public int Level;
+            public int Muted;
+            public int Active;
+        }
+
+        private static string ResolveProcName(uint pid) {
+            try {
+                using (var p = Process.GetProcessById((int)pid)) {
+                    return (p.ProcessName ?? "").ToLowerInvariant();
+                }
+            } catch {
+                return "";
+            }
+        }
+
+        private static void EmitAppVolumes(bool force) {
+            try {
+                IAudioSessionEnumerator enumObj = null;
+                lock (_volLock) {
+                    if (_sessMgr == null) return;
+                    if (_sessMgr.GetSessionEnumerator(out enumObj) != 0 || enumObj == null) return;
+                }
+                int count = 0;
+                if (enumObj.GetCount(out count) != 0 || count <= 0) return;
+                var map = new Dictionary<string, AppVolAgg>();
+                for (int i = 0; i < count; i++) {
+                    IAudioSessionControl ctrl = null;
+                    if (enumObj.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
+                    int state = 0;
+                    if (ctrl.GetState(out state) != 0 || state == 2) continue; // skip expired
+                    var ctrl2 = ctrl as IAudioSessionControl2;
+                    if (ctrl2 == null) continue;
+                    if (ctrl2.IsSystemSoundsSession() == 0) continue;
+                    uint pid = 0;
+                    if (ctrl2.GetProcessId(out pid) != 0 || pid == 0) continue;
+                    string proc = ResolveProcName(pid);
+                    if (string.IsNullOrEmpty(proc)) continue;
+                    var sav = ctrl as ISimpleAudioVolume;
+                    if (sav == null) continue;
+                    float fvol = 1.0f;
+                    bool bmute = false;
+                    if (sav.GetMasterVolume(out fvol) != 0) continue;
+                    if (sav.GetMute(out bmute) != 0) continue;
+                    int lvl = Math.Max(0, Math.Min(100, (int)Math.Round(fvol * 100.0f)));
+                    int m = bmute ? 1 : 0;
+                    int act = (state == 1) ? 1 : 0;
+                    AppVolAgg cur;
+                    if (!map.TryGetValue(proc, out cur)) {
+                        map[proc] = new AppVolAgg { Level = lvl, Muted = m, Active = act };
+                    } else {
+                        if (act == 1 && cur.Active == 0) {
+                            cur.Active = 1;
+                            cur.Level = lvl;
+                            cur.Muted = m;
+                        }
+                    }
+                }
+                var sb = new StringBuilder(256);
+                sb.Append("A [");
+                bool first = true;
+                foreach (var kv in map) {
+                    if (!first) sb.Append(',');
+                    first = false;
+                    sb.Append("{\"p\":\"");
+                    sb.Append(kv.Key.Replace("\\", "\\\\").Replace("\"", "\\\""));
+                    sb.Append("\",\"v\":");
+                    sb.Append(kv.Value.Level);
+                    sb.Append(",\"m\":");
+                    sb.Append(kv.Value.Muted);
+                    sb.Append(",\"a\":");
+                    sb.Append(kv.Value.Active);
+                    sb.Append('}');
+                }
+                sb.Append(']');
+                string line = sb.ToString();
+                if (force || line != _lastAppVolJson) {
+                    _lastAppVolJson = line;
+                    lock (_outLock) {
+                        Console.WriteLine(line);
+                    }
+                }
+            } catch {}
+        }
+
+        private static void SetAppVolume(string targetProc, int? level, int? muteMode) {
+            try {
+                if (string.IsNullOrEmpty(targetProc)) return;
+                IAudioSessionEnumerator enumObj = null;
+                lock (_volLock) {
+                    if (_sessMgr == null) return;
+                    if (_sessMgr.GetSessionEnumerator(out enumObj) != 0 || enumObj == null) return;
+                }
+                int count = 0;
+                if (enumObj.GetCount(out count) != 0 || count <= 0) return;
+                Guid ctx = Guid.Empty;
+                for (int i = 0; i < count; i++) {
+                    IAudioSessionControl ctrl = null;
+                    if (enumObj.GetSession(i, out ctrl) != 0 || ctrl == null) continue;
+                    var ctrl2 = ctrl as IAudioSessionControl2;
+                    if (ctrl2 == null) continue;
+                    uint pid = 0;
+                    if (ctrl2.GetProcessId(out pid) != 0 || pid == 0) continue;
+                    string proc = ResolveProcName(pid);
+                    if (!string.Equals(proc, targetProc, StringComparison.OrdinalIgnoreCase)) continue;
+                    var sav = ctrl as ISimpleAudioVolume;
+                    if (sav == null) continue;
+                    if (level.HasValue) {
+                        int v = Math.Max(0, Math.Min(100, level.Value));
+                        sav.SetMasterVolume(v / 100.0f, ref ctx);
+                        if (v > 0) sav.SetMute(false, ref ctx);
+                    }
+                    if (muteMode.HasValue) {
+                        if (muteMode.Value == -1) {
+                            bool curM = false;
+                            if (sav.GetMute(out curM) == 0) sav.SetMute(!curM, ref ctx);
+                        } else {
+                            sav.SetMute(muteMode.Value == 1, ref ctx);
+                        }
+                    }
+                }
+            } catch {}
+            EmitAppVolumes(true);
+        }
 
         static void Main() {
             for (int i = 0; i < FFT_SIZE; i++) {
@@ -73,7 +289,71 @@ namespace StartDeckAudio {
 
             Thread stdinWatcher = new Thread(() => {
                 try {
-                    while (Console.In.ReadLine() != null) {}
+                    string line;
+                    while ((line = Console.In.ReadLine()) != null) {
+                        string cmd = line.Trim();
+                        if (cmd.Length == 0) continue;
+                        if (cmd.StartsWith("VOL ", StringComparison.Ordinal)) {
+                            int v;
+                            if (int.TryParse(cmd.Substring(4).Trim(), out v)) {
+                                v = Math.Max(0, Math.Min(100, v));
+                                Guid ctx = Guid.Empty;
+                                lock (_volLock) {
+                                    if (_epVol != null) {
+                                        _epVol.SetMasterVolumeLevelScalar(v / 100.0f, ref ctx);
+                                        if (v > 0) _epVol.SetMute(false, ref ctx);
+                                    }
+                                }
+                                EmitVolume(true);
+                            }
+                        } else if (cmd == "MUTE") {
+                            Guid ctx = Guid.Empty;
+                            lock (_volLock) {
+                                if (_epVol != null) {
+                                    bool m = false;
+                                    if (_epVol.GetMute(out m) == 0) {
+                                        _epVol.SetMute(!m, ref ctx);
+                                    }
+                                }
+                            }
+                            EmitVolume(true);
+                        } else if (cmd == "MUTE 0" || cmd == "MUTE 1") {
+                            Guid ctx = Guid.Empty;
+                            bool m = (cmd == "MUTE 1");
+                            lock (_volLock) {
+                                if (_epVol != null) {
+                                    _epVol.SetMute(m, ref ctx);
+                                }
+                            }
+                            EmitVolume(true);
+                        } else if (cmd == "GETVOL") {
+                            EmitVolume(true);
+                            EmitAppVolumes(true);
+                        } else if (cmd.StartsWith("APPVOL ", StringComparison.Ordinal)) {
+                            string rest = cmd.Substring(7).Trim();
+                            int sp = rest.LastIndexOf(' ');
+                            if (sp > 0) {
+                                string proc = rest.Substring(0, sp).Trim();
+                                int v;
+                                if (int.TryParse(rest.Substring(sp + 1).Trim(), out v)) {
+                                    SetAppVolume(proc, v, null);
+                                }
+                            }
+                        } else if (cmd.StartsWith("APPMUTE ", StringComparison.Ordinal)) {
+                            string rest = cmd.Substring(8).Trim();
+                            int sp = rest.LastIndexOf(' ');
+                            if (sp > 0) {
+                                string last = rest.Substring(sp + 1).Trim();
+                                if (last == "0" || last == "1") {
+                                    SetAppVolume(rest.Substring(0, sp).Trim(), null, last == "1" ? 1 : 0);
+                                } else {
+                                    SetAppVolume(rest, null, -1);
+                                }
+                            } else if (rest.Length > 0) {
+                                SetAppVolume(rest, null, -1);
+                            }
+                        }
+                    }
                 } catch {}
                 _running = false;
             });
@@ -99,6 +379,28 @@ namespace StartDeckAudio {
                 Thread.Sleep(500);
                 return;
             }
+
+            try {
+                Guid iidEpVol = typeof(IAudioEndpointVolume).GUID;
+                object objEpVol;
+                if (device.Activate(ref iidEpVol, CLSCTX_ALL, IntPtr.Zero, out objEpVol) == 0 && objEpVol != null) {
+                    lock (_volLock) {
+                        _epVol = (IAudioEndpointVolume)objEpVol;
+                    }
+                    EmitVolume(true);
+                }
+            } catch {}
+
+            try {
+                Guid iidSessMgr = typeof(IAudioSessionManager2).GUID;
+                object objSessMgr;
+                if (device.Activate(ref iidSessMgr, CLSCTX_ALL, IntPtr.Zero, out objSessMgr) == 0 && objSessMgr != null) {
+                    lock (_volLock) {
+                        _sessMgr = (IAudioSessionManager2)objSessMgr;
+                    }
+                    EmitAppVolumes(true);
+                }
+            } catch {}
 
             Guid iidAudioClient = typeof(IAudioClient).GUID;
             object objClient;
@@ -151,8 +453,16 @@ namespace StartDeckAudio {
                 audioClient.Start();
                 try {
                     byte[] rawBuf = new byte[65536];
+                    int volTick = 0;
                     while (_running) {
                         Thread.Sleep(16);
+                        volTick++;
+                        if (volTick % 10 == 0) {
+                            EmitVolume(volTick % 60 == 0);
+                        }
+                        if (volTick % 25 == 0) {
+                            EmitAppVolumes(volTick % 125 == 0);
+                        }
                         uint pkt = 0;
                         int gotAudio = 0;
                         while (cap.GetNextPacketSize(out pkt) == 0 && pkt > 0) {
@@ -220,7 +530,9 @@ namespace StartDeckAudio {
                 sb.Append((int)Math.Round(_smooth[b]));
             }
             sb.Append(']');
-            Console.WriteLine(sb.ToString());
+            lock (_outLock) {
+                Console.WriteLine(sb.ToString());
+            }
         }
 
         private static void ComputeAndEmit(int sampleRate) {
@@ -294,7 +606,9 @@ namespace StartDeckAudio {
                 sb.Append(iv);
             }
             sb.Append(']');
-            Console.WriteLine(sb.ToString());
+            lock (_outLock) {
+                Console.WriteLine(sb.ToString());
+            }
         }
     }
 }

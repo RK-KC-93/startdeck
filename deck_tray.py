@@ -27,6 +27,35 @@ if "--apply-update" in sys.argv:
         updater.apply_update(sys.argv[idx + 1])
     sys.exit(0)
 
+
+def _is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _try_elevate():
+    if os.name != "nt" or "--no-elevate" in sys.argv or _is_admin():
+        return
+    try:
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            args = [a for a in sys.argv[1:] if a != "--no-elevate"]
+        else:
+            exe = sys.executable
+            args = [os.path.abspath(__file__)] + [a for a in sys.argv[1:] if a != "--no-elevate"]
+        params = subprocess.list2cmdline(args) if args else None
+        workdir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, workdir, 1)
+        if rc > 32:
+            sys.exit(0)
+    except Exception:
+        pass
+
+
+_try_elevate()
+
 # Single-instance guard (prevents more than one tray icon running)
 MUTEX_NAME = "Global\\PlayBookStreamDeckTray"
 _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
@@ -228,6 +257,7 @@ def quit_app(icon, item):
     icon.stop()
 
 if __name__ == "__main__":
+    append_log("Running as Administrator" if _is_admin() else "Running without Administrator (CPU temp may be unavailable)")
     start_server()
     threading.Thread(target=_startup_auto_update, daemon=True).start()
     menu = pystray.Menu(

@@ -71,6 +71,11 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   .tab-pill.tab-clock.active { background: #163447; border-color: #38bdf8; color: #fff; }
   .tab-pill.tab-home { background: #122420; border-color: #235246; color: #6ee7b7; }
   .tab-pill.tab-home.active { background: #163830; border-color: #34d399; color: #fff; }
+  .tab-pill.tab-media { background: #1d1830; border-color: #3d3166; color: #c4b5fd; }
+  .tab-pill.tab-media.active { background: #2c2252; border-color: #818cf8; color: #fff; }
+  .mh-preview {
+    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;
+  }
   .tab-del-x {
     position: absolute; top: -6px; right: -6px; width: 17px; height: 17px;
     border-radius: 50%; background: #3f1d24; border: 1px solid #ef4444;
@@ -200,14 +205,72 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     padding: 8px 14px; display: flex; align-items: center; justify-content: space-between;
     position: relative;
   }
+  .np-src-bar {
+    margin-bottom: 8px; flex-shrink: 0;
+  }
+  .np-src-seg {
+    display: flex; align-items: stretch; height: 46px; padding: 4px;
+    background: rgba(11, 14, 24, 0.82); border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 14px; gap: 4px;
+  }
+  .np-src-opt {
+    flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px;
+    border-radius: 10px; font-size: 14px; font-weight: 700; color: #94a3b8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px;
+  }
+  .np-src-opt.active {
+    background: rgba(99, 102, 241, 0.44); border: 1px solid #818cf8;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35); color: #fff;
+  }
+  .np-src-more {
+    width: 60px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; font-weight: 700; color: #cbd5e1;
+    border-left: 1px solid rgba(148, 163, 184, 0.22);
+  }
+  .np-src-dot { width: 8px; height: 8px; border-radius: 4px; background: #64748b; flex-shrink: 0; }
+  .np-src-dot.play { background: #4ade80; }
   .np-top {
     position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0;
   }
-  .np-prog {
-    width: 100%; height: 5px; background: #2c2745; border-radius: 3px;
-    overflow: hidden; margin: 6px 0; flex-shrink: 0;
+  .np-appvol {
+    height: 36px; margin-top: 6px; padding: 4px 8px; flex-shrink: 0;
+    background: rgba(15, 20, 32, 0.72); border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 12px; display: flex; align-items: center; gap: 8px;
   }
-  .np-prog-fill { width: 38%; height: 5px; background: #6366f1; }
+  .np-av-mute {
+    width: 42px; height: 28px; border-radius: 8px; flex-shrink: 0;
+    background: rgba(35, 42, 60, 0.85); border: 1px solid #3b465e;
+    display: flex; align-items: center; justify-content: center; font-size: 14px; color: #e2e8f0;
+  }
+  .np-av-mute.muted { background: rgba(239, 68, 68, 0.25); border-color: #ef4444; color: #fecaca; }
+  .np-av-track { position: relative; flex: 1; height: 28px; }
+  .np-av-bars { position: absolute; inset: 0; }
+  .np-av-bar {
+    position: absolute; bottom: 0; border-radius: 3px 3px 1px 1px;
+    background: rgba(148, 163, 184, 0.22);
+  }
+  .np-av-bar.on { background: #38bdf8; }
+  .np-av-bar.on.muted { background: #64748b; }
+  .np-av-pct {
+    position: absolute; top: 0; left: 2px; z-index: 2;
+    font-size: 11px; font-weight: 700; color: #f8fafc; text-shadow: 0 1px 3px rgba(0,0,0,0.85);
+  }
+  .np-prog-row {
+    display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-shrink: 0;
+  }
+  .np-time {
+    width: 38px; font-size: 11px; color: #94a3b8; font-weight: 700; flex-shrink: 0;
+  }
+  .np-time.r { text-align: right; }
+  .np-prog {
+    flex: 1; position: relative; height: 8px; background: #2c2745; border-radius: 4px;
+  }
+  .np-prog-fill { width: 38%; height: 8px; background: #6366f1; border-radius: 4px; }
+  .np-prog-thumb {
+    position: absolute; top: -4px; left: 38%; width: 14px; height: 14px;
+    margin-left: -7px; border-radius: 7px; background: #fff;
+    box-shadow: 0 1px 5px rgba(0,0,0,0.65); display: none;
+  }
   .np-stage {
     flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
@@ -218,20 +281,53 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   .np-left { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
   .np-art { width: 44px; height: 44px; border-radius: 10px; background: #2b2540; flex-shrink: 0; overflow: hidden; position: relative; }
   .np-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .np-ctrls { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 18px; flex-shrink: 0; }
+  .np-ctrls { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0; }
   .np-btn {
-    width: 64px; height: 50px; border-radius: 14px;
+    width: 50px; height: 46px; border-radius: 14px;
     background: rgba(28, 25, 48, 0.72); border: 1px solid rgba(148, 163, 184, 0.25);
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px);
-    display: flex; align-items: center; justify-content: center; color: #e2e8f0; font-size: 16px;
+    display: flex; align-items: center; justify-content: center; color: #e2e8f0; font-size: 15px;
   }
+  .np-btn.seek { width: 52px; font-size: 13px; font-weight: 700; }
   .np-btn.prim {
-    width: 128px; height: 56px; border-radius: 16px; background: #6366f1; border-color: #818cf8;
+    width: 92px; height: 52px; border-radius: 16px; background: #6366f1; border-color: #818cf8;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6), 0 0 20px rgba(99, 102, 241, 0.35);
-    color: #fff; font-size: 20px;
+    color: #fff; font-size: 18px;
   }
+  .banner-nowplay .np-ctrls { width: 100%; height: 100%; align-items: stretch; gap: 10px; padding: 8px 4px 4px 4px; }
+  .banner-nowplay .np-btn { flex: 1 1 0; width: auto; height: 100%; min-width: 0; font-size: 15px; border-radius: 16px; }
+  .banner-nowplay .np-btn.seek { width: auto; font-size: 14px; font-weight: 700; }
+  .banner-nowplay .np-btn.prim { flex: 2 1 0; width: auto; height: 100%; min-width: 0; font-size: 18px; border-radius: 16px; }
   .banner-clockplay .np-btn.prim {
     width: 72px; height: 48px; border-radius: 14px; font-size: 16px;
+  }
+  .banner-volume {
+    min-height: 0; overflow: hidden; background: rgba(26, 33, 46, 0.80);
+    border: 1px solid #2d3748; padding: 10px 12px;
+    display: flex; align-items: stretch; gap: 12px;
+  }
+  .ed-vol-mute {
+    width: 58px; height: 100%; border-radius: 12px; flex-shrink: 0;
+    background: rgba(35, 42, 60, 0.85); border: 1px solid #3b465e;
+    display: flex; align-items: center; justify-content: center; color: #e2e8f0; font-size: 20px;
+  }
+  .ed-vol-mute.muted { background: rgba(239, 68, 68, 0.25); border-color: #ef4444; color: #fecaca; }
+  .ed-vol-track {
+    position: relative; flex: 1; height: 100%;
+  }
+  .ed-vol-bars {
+    position: absolute; inset: 0;
+  }
+  .ed-vol-bar {
+    position: absolute; bottom: 0; border-radius: 4px 4px 2px 2px;
+    background: rgba(148, 163, 184, 0.22);
+  }
+  .ed-vol-bar.on { background: #4ade80; }
+  .ed-vol-bar.on.muted { background: #64748b; }
+  .ed-vol-pct {
+    position: absolute; top: 0; left: 2px; z-index: 2;
+    font-size: 13px; font-weight: 700; color: #f8fafc;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.8);
   }
   .grid-preview {
     display: grid; flex: 1; min-height: 0;
@@ -375,6 +471,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
           <input type="checkbox" id="ed_wave_bg" onchange="CFG.wave_bg=this.checked; if(!this.checked) clearEditorWave();"> Bg Wave
         </label>
         <span id="dev_scale_lbl" style="margin-left:auto;color:#64748b;"></span>
+        <button class="primary sm" id="btn_add_tile" onclick="addTile()">+ Add Tile</button>
       </div>
       <div class="tablet-stage" id="tablet_stage">
         <div class="row-flex-gutter" id="row_flex_gutter">
@@ -395,10 +492,6 @@ EDITOR_HTML = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
-      <div class="add-tile-bar" id="add_tile_bar">
-        <button class="primary" onclick="addTile()">+ Add Tile</button>
-        <span style="color:#64748b;font-size:12px;">Exact 1:1 tablet aspect preview &bull; Drag tiles to reorder or click to edit.</span>
-      </div>
     </div>
   </div>
 
@@ -415,6 +508,7 @@ let CFG = null;
 let APPS = [];
 let activeTabIdx = 0;
 let editingScreensaver = false;
+let editingMedia = false;
 let selectedTileIdx = -1;
 let dragIdx = -1;
 
@@ -526,16 +620,16 @@ function renderTabs() {
   svPill.className = "tab-pill tab-clock" + (editingScreensaver ? " active" : "");
   svPill.title = "Built-in tab (cannot be deleted)";
   svPill.textContent = "Clock";
-  svPill.onclick = () => { editingScreensaver = true; selectedTileIdx = -1; renderAll(); };
+  svPill.onclick = () => { editingScreensaver = true; editingMedia = false; selectedTileIdx = -1; renderAll(); };
   strip.appendChild(svPill);
 
   CFG.tabs.forEach((t, idx) => {
     const p = document.createElement("div");
     const lockedCls = (idx === 0) ? " tab-home" : "";
-    p.className = "tab-pill" + lockedCls + (!editingScreensaver && idx === activeTabIdx ? " active" : "");
+    p.className = "tab-pill" + lockedCls + (!editingScreensaver && !editingMedia && idx === activeTabIdx ? " active" : "");
     if (idx === 0) p.title = "Built-in tab (cannot be deleted)";
     p.textContent = t.name;
-    p.onclick = () => { editingScreensaver = false; activeTabIdx = idx; selectedTileIdx = -1; renderAll(); };
+    p.onclick = () => { editingScreensaver = false; editingMedia = false; activeTabIdx = idx; selectedTileIdx = -1; renderAll(); };
     if (idx > 0) {
       const delX = document.createElement("button");
       delX.className = "tab-del-x";
@@ -556,6 +650,14 @@ function renderTabs() {
       p.appendChild(delX);
     }
     strip.appendChild(p);
+    if (idx === 0) {
+      const mPill = document.createElement("div");
+      mPill.className = "tab-pill tab-media" + (editingMedia ? " active" : "");
+      mPill.title = "Built-in tab (cannot be deleted)";
+      mPill.textContent = "Media";
+      mPill.onclick = () => { editingScreensaver = false; editingMedia = true; selectedTileIdx = -1; renderAll(); };
+      strip.appendChild(mPill);
+    }
   });
 
   const add = document.createElement("button");
@@ -572,19 +674,22 @@ function renderTabs() {
       rows: 0,
       show_stats: true,
       show_now_playing: false,
+      show_volume: false,
       stats_flex: 1,
       nowplay_flex: 1,
+      volume_flex: 1,
       row_flex: [],
       tiles: []
     });
     editingScreensaver = false;
+    editingMedia = false;
     activeTabIdx = CFG.tabs.length - 1;
     selectedTileIdx = -1;
     renderAll();
   };
   strip.appendChild(add);
 
-  if (!editingScreensaver && activeTabIdx > 0) {
+  if (!editingScreensaver && !editingMedia && activeTabIdx > 0) {
     const ren = document.createElement("button");
     ren.className = "sm";
     ren.textContent = "Rename";
@@ -627,6 +732,10 @@ function renderTabs() {
 
 function renderTabOpts() {
   const box = document.getElementById("tab_opts");
+  if (editingMedia) {
+    box.innerHTML = `<span style="color:#94a3b8;font-size:12px;">Built-in <b style="color:#f8fafc;">Media</b> tab &mdash; automatically shows a vertically scrollable list of every active media player on your PC.</span>`;
+    return;
+  }
   if (editingScreensaver) {
     const sv = CFG.screensaver;
     box.innerHTML = `
@@ -659,6 +768,7 @@ function renderTabOpts() {
     </label>
     <label><input type="checkbox" ${t.show_stats ? "checked" : ""} onchange="curTab().show_stats=this.checked; renderGrid();"> Top Temps</label>
     <label><input type="checkbox" ${t.show_now_playing ? "checked" : ""} onchange="curTab().show_now_playing=this.checked; renderGrid();"> Now Playing</label>
+    <label><input type="checkbox" ${t.show_volume ? "checked" : ""} onchange="curTab().show_volume=this.checked; renderGrid();"> Volume Slider</label>
   `;
 }
 
@@ -728,7 +838,7 @@ function fitTabletPreview() {
   const bh = devH + 34;
   bezel.style.width = bw + "px";
   bezel.style.height = bh + "px";
-  const gutterVisible = !editingScreensaver;
+  const gutterVisible = !editingScreensaver && !editingMedia;
   const gutterW = gutterVisible ? 148 : 0;
   const sw = Math.max(100, stage.clientWidth - gutterW - 16);
   const sh = Math.max(100, stage.clientHeight - 16);
@@ -768,6 +878,8 @@ function changeRowFlex(target, delta, rowCount) {
     t.stats_flex = Math.max(1, Math.min(8, getFlex(t.stats_flex) + delta));
   } else if (target === "nowplay") {
     t.nowplay_flex = Math.max(1, Math.min(8, getFlex(t.nowplay_flex) + delta));
+  } else if (target === "volume") {
+    t.volume_flex = Math.max(1, Math.min(8, getFlex(t.volume_flex) + delta));
   } else {
     const r = target;
     if (!Array.isArray(t.row_flex)) t.row_flex = [];
@@ -786,6 +898,7 @@ function renderRowFlexBar(rowCount) {
   const items = [];
   if (t.show_stats) items.push(["Temps", "stats", getFlex(t.stats_flex)]);
   if (t.show_now_playing) items.push(["Media", "nowplay", getFlex(t.nowplay_flex)]);
+  if (t.show_volume) items.push(["Volume", "volume", getFlex(t.volume_flex)]);
   for (let r = 0; r < rowCount; r++) {
     items.push([`Row ${r + 1}`, r, getFlex(t.row_flex && t.row_flex[r])]);
   }
@@ -826,8 +939,13 @@ function renderGrid() {
   const nav = document.getElementById("tablet_nav_tabs");
   const banners = document.getElementById("preview_banners");
   const grid = document.getElementById("grid_preview");
-  const addBar = document.getElementById("add_tile_bar");
+  const addBtn = document.getElementById("btn_add_tile");
   const gutter = document.getElementById("row_flex_gutter");
+  if (addBtn) {
+    const hideAdd = editingScreensaver || editingMedia;
+    addBtn.style.visibility = hideAdd ? "hidden" : "visible";
+    addBtn.disabled = hideAdd;
+  }
   const sp = CFG.spacing ?? 8;
   const rad = CFG.radius ?? 16;
 
@@ -841,16 +959,34 @@ function renderGrid() {
     const cBtn = document.createElement("div");
     cBtn.className = "tablet-tab" + (editingScreensaver ? " active" : "");
     cBtn.textContent = "Clock";
-    cBtn.onclick = () => { editingScreensaver = true; selectedTileIdx = -1; renderAll(); };
+    cBtn.onclick = () => { editingScreensaver = true; editingMedia = false; selectedTileIdx = -1; renderAll(); };
     nav.appendChild(cBtn);
   }
   CFG.tabs.forEach((tb, idx) => {
     const tabBtn = document.createElement("div");
-    tabBtn.className = "tablet-tab" + (!editingScreensaver && idx === activeTabIdx ? " active" : "");
+    tabBtn.className = "tablet-tab" + (!editingScreensaver && !editingMedia && idx === activeTabIdx ? " active" : "");
     tabBtn.textContent = tb.name;
-    tabBtn.onclick = () => { editingScreensaver = false; activeTabIdx = idx; selectedTileIdx = -1; renderAll(); };
+    tabBtn.onclick = () => { editingScreensaver = false; editingMedia = false; activeTabIdx = idx; selectedTileIdx = -1; renderAll(); };
     nav.appendChild(tabBtn);
+    if (idx === 0) {
+      const mBtn = document.createElement("div");
+      mBtn.className = "tablet-tab" + (editingMedia ? " active" : "");
+      mBtn.textContent = "Media";
+      mBtn.onclick = () => { editingScreensaver = false; editingMedia = true; selectedTileIdx = -1; renderAll(); };
+      nav.appendChild(mBtn);
+    }
   });
+
+  if (editingMedia) {
+    if (gutter) gutter.style.display = "none";
+    banners.style.display = "flex";
+    banners.style.flex = "1";
+    banners.innerHTML = `<div class="mh-preview" id="ed_mh_list"></div>`;
+    grid.style.display = "none";
+    fitTabletPreview();
+    applyLivePreview();
+    return;
+  }
 
   if (editingScreensaver) {
     const sv = CFG.screensaver;
@@ -888,7 +1024,6 @@ function renderGrid() {
       ${playerHtml}
     `;
     grid.style.display = "none";
-    addBar.style.display = "none";
     fitTabletPreview();
     applyLivePreview();
     return;
@@ -897,10 +1032,10 @@ function renderGrid() {
   if (gutter) gutter.style.display = "flex";
   banners.style.display = "contents";
   grid.style.display = "grid";
-  addBar.style.display = "flex";
 
   const fStats = t.show_stats ? getFlex(t.stats_flex) : 0;
   const fNow = t.show_now_playing ? getFlex(t.nowplay_flex) : 0;
+  const fVol = t.show_volume ? getFlex(t.volume_flex) : 0;
 
   if (t.show_stats) {
     banners.innerHTML += `
@@ -913,17 +1048,49 @@ function renderGrid() {
   if (t.show_now_playing) {
     banners.innerHTML += `
       <div class="banner-nowplay" id="ed_np_card" style="flex:${fNow} 1 0;border-radius:${rad}px;">
+        <div class="np-src-bar" id="ed_np_sources" style="display:none;"></div>
         <div class="np-top">
           <div class="np-art" id="ed_np_art"><img id="ed_np_thumb" style="display:none;"></div>
           <div style="min-width:0;"><div id="ed_np_song" style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Nothing Playing</div><div id="ed_np_artist" style="font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div></div>
         </div>
-        <div class="np-prog"><div class="np-prog-fill" id="ed_np_prog"></div></div>
+        <div class="np-prog-row">
+          <span class="np-time" id="ed_np_cur">0:00</span>
+          <div class="np-prog"><div class="np-prog-fill" id="ed_np_prog"></div><div class="np-prog-thumb" id="ed_np_thumb"></div></div>
+          <span class="np-time r" id="ed_np_dur">0:00</span>
+        </div>
         <div class="np-stage">
           <div class="np-ctrls">
-            <div class="np-btn">◀◀</div>
-            <div class="np-btn prim" id="ed_np_pp">▶</div>
-            <div class="np-btn">▶▶</div>
+            <div class="np-btn" style="border-radius:${rad}px;">◀◀</div>
+            <div class="np-btn seek" style="border-radius:${rad}px;">-5s</div>
+            <div class="np-btn prim" id="ed_np_pp" style="border-radius:${rad}px;">▶</div>
+            <div class="np-btn seek" style="border-radius:${rad}px;">+5s</div>
+            <div class="np-btn" style="border-radius:${rad}px;">▶▶</div>
           </div>
+        </div>
+        <div class="np-appvol" id="ed_np_appvol" style="display:flex;opacity:0.45;">
+          <div class="np-av-mute" id="ed_av_mute">🔊</div>
+          <div class="np-av-track">
+            <div class="np-av-bars" id="ed_av_bars"></div>
+            <div class="np-av-pct" id="ed_av_pct">App Vol</div>
+          </div>
+        </div>
+      </div>`;
+  }
+  if (t.show_volume) {
+    let barsHtml = "";
+    const N = 24;
+    for (let i = 0; i < N; i++) {
+      const l = (i * (100 / N) + 0.5).toFixed(2);
+      const w = ((100 / N) - 1.0).toFixed(2);
+      const h = (14 + (i / (N - 1)) * 86).toFixed(1);
+      barsHtml += `<div class="ed-vol-bar${i < 12 ? " on" : ""}" style="left:${l}%;width:${w}%;height:${h}%;"></div>`;
+    }
+    banners.innerHTML += `
+      <div class="banner-volume" style="flex:${fVol} 1 0;border-radius:${rad}px;">
+        <div class="ed-vol-mute" id="ed_vol_mute">🔊</div>
+        <div class="ed-vol-track">
+          <div class="ed-vol-bars" id="ed_vol_bars">${barsHtml}</div>
+          <div class="ed-vol-pct" id="ed_vol_pct">50%</div>
         </div>
       </div>`;
   }
@@ -1087,6 +1254,22 @@ function applyLivePreview() {
     const pp = document.getElementById("ed_np_pp");
     const prog = document.getElementById("ed_np_prog");
 
+    const srcBar = document.getElementById("ed_np_sources");
+    if (srcBar) {
+      const ss = m.sessions || [];
+      if (!ss.length) {
+        srcBar.style.display = "none";
+        srcBar.innerHTML = "";
+      } else {
+        srcBar.style.display = "block";
+        const inline = ss.slice(0, 3);
+        const extra = ss.length > 3 ? (ss.length - 3) : 0;
+        srcBar.innerHTML = `<div class="np-src-seg">` +
+          inline.map(s => `<div class="np-src-opt${s.id === m.session_id ? " active" : ""}"><span class="np-src-dot${s.playing ? " play" : ""}"></span>${escAttr(s.name || "Media")}</div>`).join("") +
+          (extra > 0 ? `<div class="np-src-more">+${extra} ▾</div>` : "") +
+          `</div>`;
+      }
+    }
     if (card) card.style.borderColor = accent;
     if (song) song.textContent = m.title || "Nothing Playing";
     if (art) art.textContent = m.artist || "";
@@ -1099,6 +1282,40 @@ function applyLivePreview() {
       prog.style.background = accent;
       const pct = (m.dur > 0) ? Math.min(100, Math.max(0, (m.pos / m.dur) * 100)) : 0;
       prog.style.width = pct.toFixed(1) + "%";
+      const th = document.getElementById("ed_np_thumb");
+      if (th) { th.style.left = pct.toFixed(1) + "%"; th.style.display = (m.dur > 0) ? "block" : "none"; }
+    }
+    const fmtEd = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+    const ec = document.getElementById("ed_np_cur");
+    const ed = document.getElementById("ed_np_dur");
+    if (ec) ec.textContent = fmtEd(m.pos);
+    if (ed) ed.textContent = fmtEd(m.dur);
+
+    const avBox = document.getElementById("ed_np_appvol");
+    if (avBox) {
+      const av = m.app_vol;
+      avBox.style.display = "flex";
+      avBox.style.opacity = (av && av.proc) ? "1" : "0.45";
+      const lvl = (av && av.proc) ? Math.max(0, Math.min(100, Math.round(av.level || 0))) : 100;
+      const muted = !!(av && av.muted);
+      const am = document.getElementById("ed_av_mute");
+      const ab = document.getElementById("ed_av_bars");
+      const ap = document.getElementById("ed_av_pct");
+      if (am) { am.classList.toggle("muted", muted); am.textContent = muted ? "🔇" : "🔊"; }
+      if (ap) ap.textContent = (av && av.proc) ? (muted ? `Muted (${lvl}%)` : `${lvl}%`) : "App Vol";
+      if (ab) {
+        const N = 20;
+        const activeCount = (lvl <= 0) ? 0 : Math.max(1, Math.round((lvl / 100) * N));
+        let h = "";
+        for (let i = 0; i < N; i++) {
+          const l = (i * (100 / N) + 0.6).toFixed(2);
+          const w = ((100 / N) - 1.2).toFixed(2);
+          const ht = (18 + (i / (N - 1)) * 82).toFixed(1);
+          const cls = (i < activeCount) ? (muted ? "np-av-bar on muted" : "np-av-bar on") : "np-av-bar";
+          h += `<div class="${cls}" style="left:${l}%;width:${w}%;height:${ht}%;"></div>`;
+        }
+        ab.innerHTML = h;
+      }
     }
     if (thumb) {
       if (m.has_thumb) {
@@ -1119,6 +1336,59 @@ function applyLivePreview() {
     if (csng) csng.textContent = m.title || "Nothing Playing";
     if (cart) cart.textContent = m.artist || "";
     if (cpp) cpp.textContent = m.playing ? "❚❚" : "▶";
+
+    const mhList = document.getElementById("ed_mh_list");
+    if (mhList) {
+      const rad = CFG.radius ?? 16;
+      const list = m.all_sessions || [];
+      if (!list.length) {
+        mhList.innerHTML = `<div class="banner-nowplay" style="flex:1;border-radius:${rad}px;align-items:center;justify-content:center;color:#94a3b8;font-weight:700;">No active media players on PC</div>`;
+      } else {
+        const fmtEd2 = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+        mhList.innerHTML = list.map(s => {
+          const acc = s.accent || "#6366f1";
+          const pct = (s.dur > 0) ? Math.min(100, Math.max(0, (s.pos / s.dur) * 100)) : 0;
+          const av = s.app_vol;
+          const avLvl = av ? Math.max(0, Math.min(100, Math.round(av.level || 0))) : 100;
+          const avMuted = !!(av && av.muted);
+          let bars = "";
+          for (let b = 0; b < 20; b++) {
+            const act = (avLvl <= 0) ? 0 : Math.max(1, Math.round((avLvl / 100) * 20));
+            const cls = (b < act) ? (avMuted ? "np-av-bar on muted" : "np-av-bar on") : "np-av-bar";
+            bars += `<div class="${cls}" style="left:${(b*5+0.6).toFixed(2)}%;width:3.8%;height:${(18+(b/19)*82).toFixed(1)}%;"></div>`;
+          }
+          return `<div class="banner-nowplay" style="flex:0 0 auto;border-radius:${rad}px;border-color:${acc};">
+            <div style="margin-bottom:6px;"><span class="np-src-pill active" style="display:inline-flex;"><span class="np-src-dot${s.playing ? " play" : ""}"></span>${escAttr(s.name || "Media")}</span></div>
+            <div class="np-top">
+              <div class="np-art">${s.has_thumb ? `<img src="/thumb?sid=${encodeURIComponent(s.id)}&v=${s.thumb_rev}">` : ""}</div>
+              <div style="min-width:0;"><div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escAttr(s.title || "Nothing Playing")}</div><div style="font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escAttr(s.artist || "")}</div></div>
+            </div>
+            <div class="np-prog-row"><span class="np-time">${fmtEd2(s.pos)}</span><div class="np-prog"><div class="np-prog-fill" style="width:${pct.toFixed(1)}%;background:${acc};"></div></div><span class="np-time r">${fmtEd2(s.dur)}</span></div>
+            <div class="np-ctrls" style="height:46px;"><div class="np-btn" style="border-radius:${rad}px;">◀◀</div><div class="np-btn seek" style="border-radius:${rad}px;">-5s</div><div class="np-btn prim" style="border-radius:${rad}px;background:${acc};border-color:${acc};">${s.playing ? "❚❚" : "▶"}</div><div class="np-btn seek" style="border-radius:${rad}px;">+5s</div><div class="np-btn" style="border-radius:${rad}px;">▶▶</div></div>
+            ${av && av.proc ? `<div class="np-appvol"><div class="np-av-mute${avMuted ? " muted" : ""}">${avMuted ? "🔇" : "🔊"}</div><div class="np-av-track"><div class="np-av-bars">${bars}</div><div class="np-av-pct">${avMuted ? `Muted (${avLvl}%)` : `${avLvl}%`}</div></div></div>` : ""}
+          </div>`;
+        }).join("");
+      }
+    }
+  }
+
+  const v = LIVE.volume;
+  if (v) {
+    const lvl = Math.max(0, Math.min(100, Math.round(v.level || 0)));
+    const muted = !!v.muted;
+    const vm = document.getElementById("ed_vol_mute");
+    const vb = document.getElementById("ed_vol_bars");
+    const vp = document.getElementById("ed_vol_pct");
+    if (vm) { vm.classList.toggle("muted", muted); vm.textContent = muted ? "🔇" : "🔊"; }
+    if (vb) {
+      const bars = vb.children;
+      const activeCount = (lvl <= 0) ? 0 : Math.max(1, Math.round((lvl / 100) * bars.length));
+      for (let i = 0; i < bars.length; i++) {
+        bars[i].classList.toggle("on", i < activeCount);
+        bars[i].classList.toggle("muted", muted && i < activeCount);
+      }
+    }
+    if (vp) vp.textContent = muted ? `Muted (${lvl}%)` : `${lvl}%`;
   }
 }
 
@@ -1282,6 +1552,10 @@ function addTile() {
 
 function renderInspector() {
   const body = document.getElementById("insp_body");
+  if (editingMedia) {
+    body.innerHTML = `<div style="color:#94a3b8;line-height:1.5;">You are viewing the built-in <b style="color:#f8fafc;">Media</b> tab.<br><br>It cannot be deleted and automatically shows a vertically scrollable card for every active media app on your PC (with independent playback, seeker, and per-app volume controls).</div>`;
+    return;
+  }
   if (editingScreensaver) {
     body.innerHTML = `<div style="color:#94a3b8;line-height:1.5;">You are editing the <b style="color:#f8fafc;">Clock</b>.<br><br>It appears automatically when the PC disconnects (using the tablet's own clock), or when you tap the <b>Clock</b> tab on the tablet.<br><br>Use the options above the preview to switch between <b>Digital</b> and <b>Analog</b> styles, then click <b>Save &amp; Sync</b>.</div>`;
     return;

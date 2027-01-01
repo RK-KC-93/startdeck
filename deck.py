@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 import winreg
@@ -522,13 +523,12 @@ def default_config():
                 "rows": 0,
                 "show_stats": True,
                 "show_now_playing": True,
+                "show_volume": True,
                 "stats_flex": 1,
                 "nowplay_flex": 1,
+                "volume_flex": 1,
                 "row_flex": [],
                 "tiles": [
-                    {"id": "t_h0", "type": "key", "cmd": "vol_down", "label": "Vol Down", "color": "#2d3748", "icon": "vol_down", "confirm": False},
-                    {"id": "t_h1", "type": "key", "cmd": "mute", "label": "Mute", "color": "#f87171", "icon": "mute", "confirm": False},
-                    {"id": "t_h2", "type": "key", "cmd": "vol_up", "label": "Vol Up", "color": "#4ade80", "icon": "vol_up", "confirm": False},
                     {"id": "slot_0", "type": "app", "label": "Chrome", "target": APPS["chrome"], "args": "", "proc": "chrome.exe", "color": "#facc15", "icon_id": "builtin_chrome", "has_icon": False, "confirm": False},
                     {"id": "slot_1", "type": "app", "label": "Arke Files", "target": APPS["arke"], "args": "", "proc": "explorer.exe", "color": "#fbbf24", "icon_id": "builtin_arke", "has_icon": False, "confirm": False},
                     {"id": "slot_2", "type": "app", "label": "Notepad", "target": "notepad.exe", "args": "", "proc": "notepad.exe", "color": "#38bdf8", "icon_id": "builtin_notepad", "has_icon": False, "confirm": False},
@@ -545,8 +545,10 @@ def default_config():
                 "rows": 0,
                 "show_stats": True,
                 "show_now_playing": False,
+                "show_volume": False,
                 "stats_flex": 1,
                 "nowplay_flex": 1,
+                "volume_flex": 1,
                 "row_flex": [],
                 "tiles": [
                     {"id": "code_0", "type": "app", "label": "VS Code", "target": APPS["vscode"], "args": "", "proc": "code.exe", "color": "#60a5fa", "icon_id": "builtin_vscode", "has_icon": False, "confirm": False},
@@ -568,8 +570,10 @@ def default_config():
                 "rows": 0,
                 "show_stats": True,
                 "show_now_playing": False,
+                "show_volume": False,
                 "stats_flex": 1,
                 "nowplay_flex": 1,
+                "volume_flex": 1,
                 "row_flex": [],
                 "tiles": [
                     {"id": "game_0", "type": "app", "label": "Discord", "target": APPS["discord"], "args": "--processStart Discord.exe", "proc": "discord.exe", "color": "#818cf8", "icon_id": "builtin_discord", "has_icon": False, "confirm": False},
@@ -591,8 +595,10 @@ def default_config():
                 "rows": 0,
                 "show_stats": True,
                 "show_now_playing": False,
+                "show_volume": False,
                 "stats_flex": 1,
                 "nowplay_flex": 1,
+                "volume_flex": 1,
                 "row_flex": [],
                 "tiles": [
                     {"id": "t_s0", "type": "system", "cmd": "lock", "label": "Lock PC", "color": "#f87171", "icon": "lock", "confirm": True},
@@ -669,6 +675,7 @@ def _sanitize_config(raw):
                 return 1
         stats_flex = _clamp_flex(t.get("stats_flex", 1))
         nowplay_flex = _clamp_flex(t.get("nowplay_flex", 1))
+        volume_flex = _clamp_flex(t.get("volume_flex", 1))
         row_flex = []
         raw_rf = t.get("row_flex")
         if isinstance(raw_rf, list):
@@ -708,8 +715,10 @@ def _sanitize_config(raw):
             "rows": rows,
             "show_stats": bool(t.get("show_stats", kind != "clock")),
             "show_now_playing": bool(t.get("show_now_playing", False)),
+            "show_volume": bool(t.get("show_volume", False)),
             "stats_flex": stats_flex,
             "nowplay_flex": nowplay_flex,
+            "volume_flex": volume_flex,
             "row_flex": row_flex,
             "tiles": clean_tiles,
         })
@@ -1318,16 +1327,29 @@ def run_tile(tile_id):
 
 
 def run_command(cmd):
+    global _pending_seek
+    if cmd in ("seek_back", "seek_fwd"):
+        if not MEDIA_OK:
+            return False, "Media control not available"
+        delta = -5.0 if cmd == "seek_back" else 5.0
+        with _seek_lock:
+            _pending_seek += delta
+        _wake_event.set()
+        print("Seek:", cmd)
+        return True, ""
     if cmd in KEYS:
-        press_key(KEYS[cmd])
-        print("Key:", cmd)
-        if cmd in ("prev", "play_pause", "next"):
-            _media_dirty.set()
+        if cmd in ("prev", "play_pause", "next") and MEDIA_OK:
+            with _media_ctrl_lock:
+                _pending_media_cmds.append((cmd, ""))
             _wake_event.set()
             def _delayed_wake():
                 _media_dirty.set()
                 _wake_event.set()
             threading.Timer(0.2, _delayed_wake).start()
+            print("MediaCmd:", cmd)
+            return True, ""
+        press_key(KEYS[cmd])
+        print("Key:", cmd)
         return True, ""
     if cmd in HOTKEYS:
         press_combo(HOTKEYS[cmd])
@@ -1557,6 +1579,8 @@ _cached_track_key = None
 _cached_thumb_bytes = b""
 _cached_accent = "#6366f1"
 _thumb_rev = 0
+_session_thumbs = {}
+_session_thumb_rev = 0
 
 
 def _on_session_changed(_mgr, _args):
@@ -1600,63 +1624,179 @@ def _attach_session(session):
             pass
 
 
-def _get_best_session(mgr):
-    s = mgr.get_current_session()
-    if s is not None:
-        return s
+def _friendly_app_name(aumid):
+    raw = str(aumid or "").strip()
+    if not raw:
+        return "Media"
+    low = raw.lower()
+    known = (
+        ("chrome", "Chrome"),
+        ("msedge", "Edge"),
+        ("edge", "Edge"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("spotify", "Spotify"),
+        ("vlc", "VLC"),
+        ("zunevideo", "Media Player"),
+        ("zunemusic", "Media Player"),
+        ("mediaplayer", "Media Player"),
+        ("discord", "Discord"),
+        ("telegram", "Telegram"),
+        ("whatsapp", "WhatsApp"),
+        ("youtube", "YouTube"),
+        ("tidal", "Tidal"),
+        ("applemusic", "Apple Music"),
+        ("foobar", "foobar2000"),
+        ("aimp", "AIMP"),
+        ("potplayer", "PotPlayer"),
+        ("mpc-hc", "MPC-HC"),
+        ("mpv", "mpv"),
+    )
+    for k, label in known:
+        if k in low:
+            return label
+    base = raw.split("!")[0].split("\\")[-1].split("/")[-1]
+    if base.lower().endswith(".exe"):
+        base = base[:-4]
+    if "." in base:
+        parts = [p for p in base.split(".") if p and p.lower() not in ("com", "org", "net", "app", "desktop", "exe")]
+        if parts:
+            base = parts[-1]
+    base = base.strip(" _-")
+    if not base:
+        return "Media"
+    if len(base) > 14:
+        base = base[:14]
+    return base[0].upper() + base[1:]
+
+
+def _enumerate_sessions(mgr):
+    out = []
+    if mgr is None:
+        return out
     try:
         all_s = mgr.get_sessions()
-        if all_s and all_s.size > 0:
-            return all_s.get_at(0)
+        n = all_s.size if all_s else 0
     except Exception:
-        pass
-    return None
-
-
-async def _read_media_async():
-    global _media_mgr, _mgr_token, _media_pos_ts
-    global _cached_track_key, _cached_thumb_bytes, _cached_accent, _thumb_rev
-    if _media_mgr is None:
-        _media_mgr = await MediaManager.request_async()
+        return out
+    seen = {}
+    for i in range(n):
         try:
-            _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
+            s = all_s.get_at(i)
+            if s is None:
+                continue
+            aumid = str(getattr(s, "source_app_user_model_id", "") or f"app_{i}")
+            cnt = seen.get(aumid, 0) + 1
+            seen[aumid] = cnt
+            sid = aumid if cnt == 1 else f"{aumid}#{cnt}"
+            lbl = _friendly_app_name(aumid)
+            if cnt > 1:
+                lbl = f"{lbl} {cnt}"
+            out.append((sid, lbl, s))
+        except Exception:
+            continue
+    return out
+
+
+def _match_app_volume(aumid, friendly_name):
+    with STATE_LOCK:
+        av_map = dict(STATE.get("app_volumes") or {})
+    if not av_map:
+        return None
+    a_low = str(aumid or "").lower()
+    f_low = str(friendly_name or "").lower()
+    base = a_low.split("!")[0].split("\\")[-1].split("/")[-1]
+    if base.endswith(".exe"):
+        base = base[:-4]
+    candidates = []
+    for p, info in av_map.items():
+        p_low = p.lower()
+        score = 0
+        if p_low == base or p_low == f_low or p_low == a_low:
+            score = 3
+        elif base and (p_low in base or base in p_low):
+            score = 2
+        elif (f_low and (p_low in f_low or f_low in p_low)) or (a_low and p_low in a_low):
+            score = 1
+        if score > 0:
+            candidates.append((score, 1 if info.get("active") else 0, p, info))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: (-x[0], -x[1]))
+    _sc, _act, proc, info = candidates[0]
+    return {
+        "proc": proc,
+        "level": int(info.get("level", 100)),
+        "muted": bool(info.get("muted", False)),
+        "active": bool(info.get("active", False)),
+    }
+
+
+def _get_sorted_sessions(mgr):
+    items = _enumerate_sessions(mgr)
+    rows = []
+    for orig_idx, (sid, lbl, s) in enumerate(items):
+        is_pl = False
+        try:
+            pb = s.get_playback_info()
+            is_pl = bool(pb and pb.playback_status == PlaybackStatus.PLAYING)
         except Exception:
             pass
+        aumid = str(getattr(s, "source_app_user_model_id", "") or "")
+        av = _match_app_volume(aumid, lbl)
+        is_aud_active = bool(av and av.get("active"))
+        has_aud = bool(av)
+        prio = 0 if (is_pl or is_aud_active) else (1 if has_aud else 2)
+        rows.append((prio, orig_idx, sid, lbl, s, {"id": sid, "name": lbl, "playing": is_pl or is_aud_active}))
 
-    if _session_changed.is_set() or _attached_session is None:
-        _session_changed.clear()
-        try:
-            session = _get_best_session(_media_mgr)
-        except Exception:
-            _detach_session()
-            _media_mgr = await MediaManager.request_async()
-            try:
-                _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
-            except Exception:
-                pass
-            session = _get_best_session(_media_mgr)
-        _attach_session(session)
-    else:
-        session = _attached_session
+    rows.sort(key=lambda r: (r[0], r[1]))
+    sorted_items = [(r[2], r[3], r[4]) for r in rows]
+    meta = [r[5] for r in rows]
+    return sorted_items, meta
 
-    if not session:
-        _media_pos_ts = 0.0
-        if _cached_track_key is not None:
-            _cached_track_key = None
-            _cached_thumb_bytes = b""
-            _cached_accent = "#6366f1"
-            _thumb_rev += 1
-        return {
-            "title": "Nothing Playing",
-            "artist": "",
-            "playing": False,
-            "has_thumb": False,
-            "thumb_rev": _thumb_rev,
-            "accent": _cached_accent,
-            "pos": 0,
-            "dur": 0,
-        }
 
+def _resolve_target_session(mgr):
+    global _selected_session_id
+    items, meta = _get_sorted_sessions(mgr)
+
+    if not items:
+        with _media_ctrl_lock:
+            _selected_session_id = ""
+        return "", None, meta
+
+    with _media_ctrl_lock:
+        want = _selected_session_id
+
+    if want:
+        for sid, _lbl, s in items:
+            if sid == want:
+                return sid, s, meta
+        with _media_ctrl_lock:
+            _selected_session_id = ""
+
+    try:
+        cur = mgr.get_current_session()
+    except Exception:
+        cur = None
+    if cur is not None:
+        cur_aumid = str(getattr(cur, "source_app_user_model_id", "") or "")
+        for idx, (sid, _lbl, s) in enumerate(items):
+            if s is cur or (cur_aumid and str(getattr(s, "source_app_user_model_id", "") or "") == cur_aumid and meta[idx]["playing"]):
+                return sid, s, meta
+        for sid, _lbl, s in items:
+            if cur_aumid and str(getattr(s, "source_app_user_model_id", "") or "") == cur_aumid:
+                return sid, s, meta
+
+    for idx, (sid, _lbl, s) in enumerate(items):
+        if meta[idx]["playing"]:
+            return sid, s, meta
+
+    return items[0][0], items[0][2], meta
+
+
+async def _read_session_snapshot(sid, lbl, session):
+    global _session_thumb_rev
     info = await session.try_get_media_properties_async()
     pb = session.get_playback_info()
     playing = pb.playback_status == PlaybackStatus.PLAYING
@@ -1687,12 +1827,11 @@ async def _read_media_async():
                 pos_s = dur_s
     except Exception:
         pass
-    _media_pos_ts = time.monotonic()
 
     track_key = (title, artist)
-    need_thumb = (track_key != _cached_track_key) or (bool(info.thumbnail) and not _cached_thumb_bytes)
+    prev = _session_thumbs.get(sid)
+    need_thumb = (prev is None) or (prev.get("key") != track_key) or (bool(info.thumbnail) and not prev.get("bytes"))
     if need_thumb:
-        _cached_track_key = track_key
         new_bytes = b""
         new_accent = "#6366f1"
         if info.thumbnail:
@@ -1707,19 +1846,134 @@ async def _read_media_async():
                     new_bytes, new_accent = _process_thumbnail(bytes(buf))
             except Exception:
                 pass
-        _cached_thumb_bytes = new_bytes
-        _cached_accent = new_accent
-        _thumb_rev += 1
+        _session_thumb_rev += 1
+        prev = {
+            "key": track_key,
+            "bytes": new_bytes,
+            "accent": new_accent,
+            "rev": _session_thumb_rev,
+        }
+        _session_thumbs[sid] = prev
 
+    aumid = str(getattr(session, "source_app_user_model_id", "") or "")
+    app_vol = _match_app_volume(aumid, lbl)
     return {
+        "id": sid,
+        "name": lbl,
         "title": title,
         "artist": artist,
         "playing": playing,
-        "has_thumb": bool(_cached_thumb_bytes),
-        "thumb_rev": _thumb_rev,
-        "accent": _cached_accent,
+        "has_thumb": bool(prev.get("bytes")),
+        "thumb_rev": prev.get("rev", 0),
+        "accent": prev.get("accent", "#6366f1"),
         "pos": round(pos_s, 1),
         "dur": round(dur_s, 1),
+        "app_vol": app_vol,
+    }, prev.get("bytes", b"")
+
+
+async def _read_media_async():
+    global _media_mgr, _mgr_token, _media_pos_ts
+    global _cached_track_key, _cached_thumb_bytes, _cached_accent, _thumb_rev
+    if _media_mgr is None:
+        _media_mgr = await MediaManager.request_async()
+        try:
+            _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
+        except Exception:
+            pass
+
+    _session_changed.clear()
+    try:
+        chosen_id, session, sessions_meta = _resolve_target_session(_media_mgr)
+        sorted_items, _ = _get_sorted_sessions(_media_mgr)
+    except Exception:
+        _detach_session()
+        _media_mgr = await MediaManager.request_async()
+        try:
+            _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
+        except Exception:
+            pass
+        chosen_id, session, sessions_meta = _resolve_target_session(_media_mgr)
+        sorted_items, _ = _get_sorted_sessions(_media_mgr)
+    if session is not _attached_session:
+        _attach_session(session)
+
+    if not session:
+        _media_pos_ts = 0.0
+        _session_thumbs.clear()
+        if _cached_track_key is not None:
+            _cached_track_key = None
+            _cached_thumb_bytes = b""
+            _cached_accent = "#6366f1"
+            _thumb_rev += 1
+        return {
+            "title": "Nothing Playing",
+            "artist": "",
+            "playing": False,
+            "has_thumb": False,
+            "thumb_rev": _thumb_rev,
+            "accent": _cached_accent,
+            "pos": 0,
+            "dur": 0,
+            "sessions": sessions_meta,
+            "session_id": "",
+            "app_vol": None,
+            "all_sessions": [],
+        }
+
+    all_sessions = []
+    chosen_snap = None
+    chosen_bytes = b""
+    live_sids = set()
+    for sid, lbl, s_obj in sorted_items:
+        live_sids.add(sid)
+        try:
+            snap, tbytes = await _read_session_snapshot(sid, lbl, s_obj)
+            all_sessions.append(snap)
+            if sid == chosen_id or (chosen_snap is None and s_obj is session):
+                chosen_snap = snap
+                chosen_bytes = tbytes
+        except Exception:
+            continue
+
+    for stale in [k for k in list(_session_thumbs.keys()) if k not in live_sids]:
+        _session_thumbs.pop(stale, None)
+
+    _media_pos_ts = time.monotonic()
+    if chosen_snap is None:
+        return {
+            "title": "Nothing Playing",
+            "artist": "",
+            "playing": False,
+            "has_thumb": False,
+            "thumb_rev": _thumb_rev,
+            "accent": "#6366f1",
+            "pos": 0,
+            "dur": 0,
+            "sessions": sessions_meta,
+            "session_id": "",
+            "app_vol": None,
+            "all_sessions": all_sessions,
+        }
+
+    _cached_track_key = (chosen_snap["title"], chosen_snap["artist"])
+    _cached_thumb_bytes = chosen_bytes
+    _cached_accent = chosen_snap["accent"]
+    _thumb_rev = chosen_snap["thumb_rev"]
+
+    return {
+        "title": chosen_snap["title"],
+        "artist": chosen_snap["artist"],
+        "playing": chosen_snap["playing"],
+        "has_thumb": chosen_snap["has_thumb"],
+        "thumb_rev": chosen_snap["thumb_rev"],
+        "accent": chosen_snap["accent"],
+        "pos": chosen_snap["pos"],
+        "dur": chosen_snap["dur"],
+        "sessions": sessions_meta,
+        "session_id": chosen_id,
+        "app_vol": chosen_snap["app_vol"],
+        "all_sessions": all_sessions,
     }
 
 
@@ -1742,10 +1996,16 @@ STATE = {
         "accent": "#6366f1",
         "pos": 0,
         "dur": 0,
+        "sessions": [],
+        "session_id": "",
+        "app_vol": None,
+        "all_sessions": [],
     },
     "thumb_bytes": b"",
     "weather": {"text": ""},
     "audio": [0] * 32,
+    "volume": {"level": 50, "muted": False},
+    "app_volumes": {},
 }
 
 WMO_CODES = {
@@ -1853,6 +2113,104 @@ atexit.register(_stop_sensor_helper)
 
 
 _audio_proc = None
+_audio_stdin_lock = threading.Lock()
+_seek_lock = threading.Lock()
+_pending_seek = 0.0
+_pending_seek_abs = None
+_pending_seek_sid = ""
+_media_ctrl_lock = threading.Lock()
+_selected_session_id = ""
+_pending_media_cmds = []
+
+
+def _send_audio_cmd(line):
+    with _audio_stdin_lock:
+        p = _audio_proc
+        if p is not None and p.poll() is None and p.stdin:
+            try:
+                p.stdin.write(line + "\n")
+                p.stdin.flush()
+                return True
+            except Exception:
+                pass
+    return False
+
+
+def _find_session_by_id(mgr, target_sid):
+    if target_sid:
+        for sid, _lbl, s in _enumerate_sessions(mgr):
+            if sid == target_sid:
+                return s
+    _cid, s, _meta = _resolve_target_session(mgr)
+    return s
+
+
+async def _seek_media_async(delta_sec=0.0, abs_sec=None, target_sid=""):
+    global _media_mgr, _mgr_token
+    if _media_mgr is None:
+        _media_mgr = await MediaManager.request_async()
+        try:
+            _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
+        except Exception:
+            pass
+    session = _find_session_by_id(_media_mgr, target_sid)
+    if session is None:
+        return
+    if not target_sid and session is not _attached_session:
+        _attach_session(session)
+    tl = session.get_timeline_properties()
+    if not tl:
+        return
+    start_s = tl.start_time.total_seconds() if getattr(tl, "start_time", None) else 0.0
+    end_s = tl.end_time.total_seconds() if getattr(tl, "end_time", None) else 0.0
+    raw_pos = tl.position.total_seconds() if getattr(tl, "position", None) else 0.0
+    try:
+        pb = session.get_playback_info()
+        if pb and pb.playback_status == PlaybackStatus.PLAYING:
+            lut = getattr(tl, "last_updated_time", None)
+            if lut is not None:
+                now_dt = datetime.now(lut.tzinfo or timezone.utc)
+                d = (now_dt - lut).total_seconds()
+                if 0.0 < d < 7200.0:
+                    raw_pos += d
+    except Exception:
+        pass
+    if abs_sec is not None:
+        target_s = start_s + float(abs_sec)
+    else:
+        target_s = raw_pos + float(delta_sec)
+    if end_s > start_s:
+        target_s = max(start_s, min(end_s, target_s))
+    else:
+        target_s = max(start_s, target_s)
+    ticks = int(round(target_s * 10_000_000))
+    await session.try_change_playback_position_async(ticks)
+    _media_dirty.set()
+
+
+async def _media_cmd_async(cmd, target_sid=""):
+    global _media_mgr, _mgr_token
+    if _media_mgr is None:
+        _media_mgr = await MediaManager.request_async()
+        try:
+            _mgr_token = _media_mgr.add_current_session_changed(_on_session_changed)
+        except Exception:
+            pass
+    session = _find_session_by_id(_media_mgr, target_sid)
+    ok = False
+    if session is not None:
+        try:
+            if cmd == "play_pause":
+                ok = bool(await session.try_toggle_play_pause_async())
+            elif cmd == "prev":
+                ok = bool(await session.try_skip_previous_async())
+            elif cmd == "next":
+                ok = bool(await session.try_skip_next_async())
+        except Exception:
+            ok = False
+    if not ok and not target_sid and cmd in KEYS:
+        press_key(KEYS[cmd])
+    _media_dirty.set()
 
 
 def _stop_audio_helper():
@@ -1894,6 +2252,35 @@ def _audio_helper_loop():
             for line in proc.stdout:
                 line = line.strip()
                 if not line:
+                    continue
+                if line.startswith("A "):
+                    try:
+                        items = json.loads(line[2:])
+                        if isinstance(items, list):
+                            new_map = {}
+                            for it in items:
+                                if isinstance(it, dict) and it.get("p"):
+                                    p = str(it["p"]).lower()
+                                    new_map[p] = {
+                                        "level": max(0, min(100, int(it.get("v", 100)))),
+                                        "muted": bool(it.get("m", 0)),
+                                        "active": bool(it.get("a", 0)),
+                                    }
+                            with STATE_LOCK:
+                                STATE["app_volumes"] = new_map
+                    except Exception:
+                        pass
+                    continue
+                if line.startswith("V "):
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        try:
+                            lvl = max(0, min(100, int(parts[1])))
+                            muted = (parts[2] == "1")
+                            with STATE_LOCK:
+                                STATE["volume"] = {"level": lvl, "muted": muted}
+                        except Exception:
+                            pass
                     continue
                 try:
                     arr = json.loads(line)
@@ -1953,7 +2340,7 @@ def _sensor_helper_loop():
 
 
 def _poller_loop():
-    global _media_mgr
+    global _media_mgr, _pending_seek, _pending_seek_abs, _pending_seek_sid
     loop = None
     if MEDIA_OK:
         loop = asyncio.new_event_loop()
@@ -1981,15 +2368,47 @@ def _poller_loop():
             last_lhm = now_m
 
         if MEDIA_OK and loop is not None:
+            cmds_to_run = []
+            with _media_ctrl_lock:
+                if _pending_media_cmds:
+                    cmds_to_run = list(_pending_media_cmds)
+                    _pending_media_cmds.clear()
+            for mc in cmds_to_run:
+                try:
+                    c_name, c_sid = mc if isinstance(mc, tuple) else (mc, "")
+                    loop.run_until_complete(_media_cmd_async(c_name, c_sid))
+                except Exception:
+                    pass
+            seek_delta = 0.0
+            seek_abs = None
+            seek_sid = ""
+            with _seek_lock:
+                if _pending_seek_abs is not None:
+                    seek_abs = _pending_seek_abs
+                    seek_sid = _pending_seek_sid
+                    _pending_seek_abs = None
+                    _pending_seek = 0.0
+                    _pending_seek_sid = ""
+                elif _pending_seek != 0.0:
+                    seek_delta = _pending_seek
+                    seek_sid = _pending_seek_sid
+                    _pending_seek = 0.0
+                    _pending_seek_sid = ""
+            if seek_abs is not None:
+                try:
+                    loop.run_until_complete(_seek_media_async(abs_sec=seek_abs, target_sid=seek_sid))
+                except Exception:
+                    pass
+            elif seek_delta != 0.0:
+                try:
+                    loop.run_until_complete(_seek_media_async(delta_sec=seek_delta, target_sid=seek_sid))
+                except Exception:
+                    pass
             # Cheap local check so new sessions or playback changes are never missed
             if _media_mgr is not None and not _media_dirty.is_set():
                 try:
-                    cur = _get_best_session(_media_mgr)
-                    if cur is None:
-                        sig = None
-                    else:
-                        pb = cur.get_playback_info()
-                        sig = (cur.source_app_user_model_id, int(pb.playback_status))
+                    chosen_id, cur, meta = _resolve_target_session(_media_mgr)
+                    sig = (chosen_id, tuple((m["id"], m["playing"]) for m in meta))
                     if sig != last_sig:
                         last_sig = sig
                         _session_changed.set()
@@ -2007,11 +2426,10 @@ def _poller_loop():
                 last_media_sync = now_m
                 try:
                     media = loop.run_until_complete(_read_media_async())
-                    if _attached_session is not None:
-                        pb = _attached_session.get_playback_info()
-                        last_sig = (_attached_session.source_app_user_model_id, int(pb.playback_status))
-                    else:
-                        last_sig = None
+                    last_sig = (
+                        media.get("session_id", ""),
+                        tuple((m["id"], m["playing"]) for m in media.get("sessions") or ()),
+                    )
                 except Exception:
                     _detach_session()
                     _media_mgr = None
@@ -2026,6 +2444,10 @@ def _poller_loop():
                         "accent": "#6366f1",
                         "pos": 0,
                         "dur": 0,
+                        "sessions": [],
+                        "session_id": "",
+                        "app_vol": None,
+                        "all_sessions": [],
                     }
 
         with STATE_LOCK:
@@ -2164,14 +2586,25 @@ HTML = """<!DOCTYPE html>
     width: 100%;
     height: 100%;
     overflow: hidden;
+    padding: 6px 4px 2px 4px;
+    box-sizing: border-box;
   }
   table.np_float_tbl {
     position: relative;
     z-index: 1;
     width: 100%;
     height: 100%;
-    border-collapse: collapse;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
   }
+  table.np_float_tbl td {
+    height: 100%;
+    padding: 4px 5px;
+    vertical-align: middle;
+  }
+  table.np_float_tbl td.np_first { padding-left: 0; }
+  table.np_float_tbl td.np_last { padding-right: 0; }
   table.np_top {
     width: 100%;
     border-collapse: collapse;
@@ -2215,8 +2648,8 @@ HTML = """<!DOCTYPE html>
     margin-top: 2px;
   }
   .ctrl {
-    width: 64px;
-    height: 50px;
+    width: 50px;
+    height: 46px;
     border-radius: 14px;
     background: rgba(28, 25, 48, 0.72);
     border: 1px solid rgba(148, 163, 184, 0.25);
@@ -2224,19 +2657,127 @@ HTML = """<!DOCTYPE html>
     text-align: center;
     display: inline-block;
     vertical-align: middle;
-    margin: 0 8px;
+    margin: 0 4px;
     cursor: pointer;
-    padding-top: 13px;
+    padding-top: 11px;
     box-sizing: border-box;
   }
   .ctrl.primary {
-    width: 128px;
-    height: 56px;
+    width: 92px;
+    height: 52px;
     border-radius: 16px;
     background: #6366f1;
     border-color: #818cf8;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6), 0 0 20px rgba(99, 102, 241, 0.35);
-    padding-top: 13px;
+    padding-top: 11px;
+  }
+  #row_nowplay .ctrl {
+    width: 100%;
+    height: 100%;
+    display: table;
+    border-collapse: separate;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    -webkit-border-radius: 16px;
+    border-radius: 16px;
+  }
+  #row_nowplay .ctrl.primary {
+    border-radius: 16px;
+  }
+  .ctrl_in {
+    display: table-cell;
+    vertical-align: middle;
+    text-align: center;
+    font-size: 15px;
+    font-weight: bold;
+    color: #e2e8f0;
+  }
+  .card.volcard {
+    width: 100%;
+    height: 100%;
+    background: rgba(26, 33, 46, 0.80);
+    border: 1px solid #2d3748;
+    padding: 10px 12px;
+  }
+  table.vol_tbl {
+    width: 100%;
+    height: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+  }
+  table.vol_tbl td {
+    height: 100%;
+    vertical-align: middle;
+    padding: 0;
+  }
+  .vol_mute_btn {
+    width: 58px;
+    height: 100%;
+    -webkit-border-radius: 12px;
+    border-radius: 12px;
+    background: rgba(35, 42, 60, 0.85);
+    border: 1px solid #3b465e;
+    display: table;
+    border-collapse: separate;
+    overflow: hidden;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+  .vol_mute_in {
+    display: table-cell;
+    vertical-align: middle;
+    text-align: center;
+  }
+  .vol_mute_btn.muted {
+    background: rgba(239, 68, 68, 0.25);
+    border-color: #ef4444;
+  }
+  .vol_mute_btn svg {
+    width: 24px;
+    height: 24px;
+    display: block;
+    margin: 0 auto;
+  }
+  .vol_track {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .vol_bars {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+  .vol_bar {
+    position: absolute;
+    bottom: 0;
+    border-radius: 4px 4px 2px 2px;
+    background: rgba(148, 163, 184, 0.22);
+  }
+  .vol_bar.on {
+    background: #4ade80;
+  }
+  .vol_bar.on.muted {
+    background: #64748b;
+  }
+  .vol_pct {
+    position: absolute;
+    top: 0;
+    left: 2px;
+    z-index: 2;
+    font-size: 13px;
+    font-weight: bold;
+    color: #f8fafc;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+    pointer-events: none;
   }
   #clk_play_card .ctrl.primary {
     width: 72px;
@@ -2252,18 +2793,300 @@ HTML = """<!DOCTYPE html>
   .ctrl:active { opacity: 0.75; }
   .ctrl svg { width: 22px; height: 22px; margin: 0 auto; display: block; }
   .ctrl.primary svg { width: 28px; height: 28px; }
-  .prog_wrap {
+  .np_src_bar {
+    position: relative;
+    margin-bottom: 8px;
     width: 100%;
-    height: 5px;
-    background: #2c2745;
-    border-radius: 3px;
+  }
+  .np_src_seg {
+    position: relative;
+    width: 100%;
+    height: 46px;
+    background: rgba(11, 14, 24, 0.82);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 14px;
+    padding: 4px;
+    box-sizing: border-box;
+  }
+  .np_src_inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+  .np_src_thumb {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 0;
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.44);
+    border: 1px solid #818cf8;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+    pointer-events: none;
+    z-index: 0;
+    -webkit-transition: left 0.22s ease, width 0.22s ease;
+    transition: left 0.22s ease, width 0.22s ease;
+  }
+  table.np_src_tbl {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  td.np_src_opt {
+    text-align: center;
+    vertical-align: middle;
+    font-size: 15px;
+    font-weight: bold;
+    color: #94a3b8;
+    cursor: pointer;
+    white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 8px;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  td.np_src_opt.active { color: #ffffff; }
+  td.np_src_more {
+    width: 64px;
+    text-align: center;
+    vertical-align: middle;
+    font-size: 14px;
+    font-weight: bold;
+    color: #cbd5e1;
+    cursor: pointer;
+    border-left: 1px solid rgba(148, 163, 184, 0.22);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .np_src_dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: #64748b;
+    margin-right: 7px;
+    vertical-align: middle;
+  }
+  .np_src_dot.play { background: #4ade80; }
+  .np_src_menu {
+    position: absolute;
+    top: 50px;
+    right: 0;
+    z-index: 25;
+    min-width: 180px;
+    max-width: 260px;
+    background: #161824;
+    border: 1px solid #3b4260;
+    border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72);
+    padding: 6px;
+    display: none;
+  }
+  .np_src_item {
+    padding: 11px 14px;
+    border-radius: 9px;
+    font-size: 15px;
+    font-weight: bold;
+    color: #cbd5e1;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .np_src_item.active {
+    background: rgba(99, 102, 241, 0.35);
+    color: #ffffff;
+  }
+  #media_hub {
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
+    box-sizing: border-box;
+  }
+  .mh_card {
+    background: rgba(28, 25, 43, 0.78);
+    border: 1px solid #342d52;
+    border-radius: 16px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    text-align: left;
+  }
+  .mh_hdr {
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: bold;
+    color: #e2e8f0;
+  }
+  .mh_badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(99, 102, 241, 0.25);
+    border: 1px solid rgba(129, 140, 248, 0.50);
+    color: #ffffff;
+    font-size: 13px;
+  }
+  .mh_ctrls {
+    height: 52px;
     margin: 6px 0;
+  }
+  .mh_ctrls .ctrl {
+    width: 100%;
+    height: 100%;
+    display: table;
+    border-collapse: separate;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    -webkit-border-radius: 16px;
+    border-radius: 16px;
+  }
+  .mh_ctrls .ctrl.primary {
+    border-radius: 16px;
+  }
+  .mh_empty {
+    background: rgba(28, 25, 43, 0.72);
+    border: 1px solid #342d52;
+    border-radius: 16px;
+    padding: 36px 18px;
+    text-align: center;
+    color: #94a3b8;
+    font-size: 16px;
+    font-weight: bold;
+  }
+  .np_appvol_card {
+    width: 100%;
+    height: 36px;
+    background: rgba(15, 20, 32, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 12px;
+    padding: 4px 8px;
+    box-sizing: border-box;
+  }
+  table.np_av_tbl {
+    width: 100%;
+    height: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+  }
+  table.np_av_tbl td {
+    height: 100%;
+    vertical-align: middle;
+    padding: 0;
+  }
+  .np_vol_mute {
+    width: 42px;
+    height: 28px;
+    -webkit-border-radius: 8px;
+    border-radius: 8px;
+    background: rgba(35, 42, 60, 0.85);
+    border: 1px solid #3b465e;
+    display: table;
+    border-collapse: separate;
+    overflow: hidden;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+  .np_vol_mute.muted {
+    background: rgba(239, 68, 68, 0.25);
+    border-color: #ef4444;
+  }
+  .np_vol_mute svg {
+    width: 17px;
+    height: 17px;
+    display: block;
+    margin: 0 auto;
+  }
+  .np_vol_track {
+    position: relative;
+    width: 100%;
+    height: 28px;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .np_vol_bars {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+  .np_vol_bar {
+    position: absolute;
+    bottom: 0;
+    border-radius: 3px 3px 1px 1px;
+    background: rgba(148, 163, 184, 0.22);
+  }
+  .np_vol_bar.on { background: #38bdf8; }
+  .np_vol_bar.on.muted { background: #64748b; }
+  .np_vol_pct {
+    position: absolute;
+    top: 0;
+    left: 2px;
+    z-index: 2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #f8fafc;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.85);
+    pointer-events: none;
+  }
+  table.prog_tbl {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .prog_time {
+    width: 42px;
+    font-size: 11px;
+    color: #94a3b8;
+    font-weight: bold;
+    white-space: nowrap;
+  }
+  .prog_time.r { text-align: right; }
+  .prog_touch {
+    position: relative;
+    width: 100%;
+    padding: 9px 0;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .prog_wrap {
+    position: relative;
+    width: 100%;
+    height: 8px;
+    background: #2c2745;
+    border-radius: 4px;
   }
   #prog_bar {
     width: 0%;
-    height: 5px;
+    height: 8px;
     background: #6366f1;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  #prog_thumb {
+    position: absolute;
+    top: -4px;
+    left: 0%;
+    width: 16px;
+    height: 16px;
+    margin-left: -8px;
+    border-radius: 8px;
+    background: #ffffff;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.65);
+    pointer-events: none;
+    display: none;
   }
 
   .card.clk_wrap {
@@ -2506,6 +3329,19 @@ HTML = """<!DOCTYPE html>
             <table class="np_layout">
               <tr>
                 <td class="np_row_fit">
+                  <div class="np_src_bar" id="np_src_bar" style="display:none;">
+                    <div class="np_src_seg">
+                      <div class="np_src_inner">
+                        <div class="np_src_thumb" id="np_src_thumb"></div>
+                        <table class="np_src_tbl"><tr id="np_src_row"></tr></table>
+                      </div>
+                    </div>
+                    <div class="np_src_menu" id="np_src_menu"></div>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td class="np_row_fit">
                   <table class="np_top">
                     <tr>
                       <td style="width:48px;">
@@ -2521,7 +3357,20 @@ HTML = """<!DOCTYPE html>
               </tr>
               <tr>
                 <td class="np_row_fit">
-                  <div class="prog_wrap"><div id="prog_bar"></div></div>
+                  <table class="prog_tbl">
+                    <tr>
+                      <td class="prog_time" id="prog_cur">0:00</td>
+                      <td style="padding:0 6px;">
+                        <div class="prog_touch" id="prog_touch">
+                          <div class="prog_wrap" id="prog_wrap">
+                            <div id="prog_bar"></div>
+                            <div id="prog_thumb"></div>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="prog_time r" id="prog_dur">0:00</td>
+                    </tr>
+                  </table>
                 </td>
               </tr>
               <tr>
@@ -2529,20 +3378,86 @@ HTML = """<!DOCTYPE html>
                   <div class="np_stage">
                     <table class="np_float_tbl">
                       <tr>
-                        <td style="vertical-align:middle; text-align:center;">
+                        <td class="np_first" style="width:16.66%;">
                           <div class="ctrl" onclick="hit('prev')">
-                            <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                            <div class="ctrl_in">
+                              <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                            </div>
                           </div>
+                        </td>
+                        <td style="width:16.67%;">
+                          <div class="ctrl" onclick="hit('seek_back')">
+                            <div class="ctrl_in">-5s</div>
+                          </div>
+                        </td>
+                        <td style="width:33.34%;">
                           <div class="ctrl primary" id="pp_btn" onclick="hit('play_pause')">
-                            <svg id="icon_play" viewBox="0 0 24 24" fill="#ffffff"><path d="M8 5v14l11-7z"/></svg>
-                            <svg id="icon_pause" viewBox="0 0 24 24" fill="#ffffff" style="display:none;"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                            <div class="ctrl_in">
+                              <svg id="icon_play" viewBox="0 0 24 24" fill="#ffffff"><path d="M8 5v14l11-7z"/></svg>
+                              <svg id="icon_pause" viewBox="0 0 24 24" fill="#ffffff" style="display:none;"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                            </div>
                           </div>
+                        </td>
+                        <td style="width:16.67%;">
+                          <div class="ctrl" onclick="hit('seek_fwd')">
+                            <div class="ctrl_in">+5s</div>
+                          </div>
+                        </td>
+                        <td class="np_last" style="width:16.66%;">
                           <div class="ctrl" onclick="hit('next')">
-                            <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                            <div class="ctrl_in">
+                              <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                            </div>
                           </div>
                         </td>
                       </tr>
                     </table>
+                  </div>
+                </td>
+              </tr>
+              <tr id="np_appvol_row" style="display:none;">
+                <td class="np_row_fit" style="padding-top:6px;">
+                  <div class="np_appvol_card">
+                    <table class="np_av_tbl">
+                      <tr>
+                        <td style="width:50px; padding-right:8px;">
+                          <div class="np_vol_mute" id="np_vol_mute" onclick="toggleAppMute()">
+                            <div class="vol_mute_in">
+                              <svg id="np_ico_on" viewBox="0 0 24 24" fill="#e2e8f0"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                              <svg id="np_ico_off" viewBox="0 0 24 24" fill="#fecaca" style="display:none;"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                            </div>
+                          </div>
+                        </td>
+                        <td style="height:100%;">
+                          <div class="np_vol_track" id="np_vol_track">
+                            <div class="np_vol_bars" id="np_vol_bars"></div>
+                            <div class="np_vol_pct" id="np_vol_pct">100%</div>
+                          </div>
+                        </td>
+                      </tr>
+                    </table>
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </div>
+        </div>
+        <div class="deck_row" id="row_volume" style="display:none;">
+          <div class="card volcard" id="vol_card">
+            <table class="vol_tbl">
+              <tr>
+                <td style="width:70px; padding-right:12px;">
+                  <div class="vol_mute_btn" id="vol_mute_btn" onclick="toggleMute()">
+                    <div class="vol_mute_in">
+                      <svg id="vol_ico_on" viewBox="0 0 24 24" fill="#e2e8f0"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                      <svg id="vol_ico_off" viewBox="0 0 24 24" fill="#fecaca" style="display:none;"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                    </div>
+                  </div>
+                </td>
+                <td style="height:100%;">
+                  <div class="vol_track" id="vol_track">
+                    <div class="vol_bars" id="vol_bars"></div>
+                    <div class="vol_pct" id="vol_pct">50%</div>
                   </div>
                 </td>
               </tr>
@@ -2606,6 +3521,7 @@ HTML = """<!DOCTYPE html>
             </table>
           </div>
         </div>
+        <div id="media_hub" style="display:none;"></div>
         <div id="dyn_rows"></div>
       </div>
     </td>
@@ -2716,6 +3632,14 @@ function setTab(id, skipSave) {
     renderActiveTab();
     return;
   }
+  if (id === "__media__" || id === "media") {
+    currentTab = "__media__";
+    if (!skipSave) {
+      try { localStorage.setItem("deck_tab", currentTab); } catch (e) {}
+    }
+    renderActiveTab();
+    return;
+  }
   var tab = getTabObj(id);
   if (!tab) return;
   currentTab = tab.id;
@@ -2751,6 +3675,14 @@ function renderNav() {
     td.textContent = t.name;
     td.onclick = (function(tid) { return function() { setTab(tid); }; })(t.id);
     navRow.appendChild(td);
+    if (i === 0) {
+      var mtd = document.createElement("td");
+      mtd.className = (currentTab === "__media__") ? "tab active" : "tab";
+      mtd.id = "tab-__media__";
+      mtd.textContent = "Media";
+      mtd.onclick = function() { setTab("__media__"); };
+      navRow.appendChild(mtd);
+    }
   }
 }
 
@@ -2802,19 +3734,23 @@ function layoutRows() {
   }
 }
 
-window.onresize = function() { layoutRows(); };
+window.onresize = function() {
+  layoutRows();
+  if (srcActiveIdx >= 0) moveSrcThumb(srcActiveIdx);
+};
 
 function renderActiveTab() {
   if (!layoutCfg) return;
   var isSv = (currentTab === "__screensaver__");
-  var tab = isSv ? null : getTabObj(currentTab);
-  if (!isSv && !tab) return;
-  if (!isSv) currentTab = tab.id;
+  var isMedia = (currentTab === "__media__");
+  var tab = (isSv || isMedia) ? null : getTabObj(currentTab);
+  if (!isSv && !isMedia && !tab) return;
+  if (!isSv && !isMedia) currentTab = tab.id;
   renderNav();
 
   var sp = layoutCfg.spacing || 8;
   var rad = (layoutCfg.radius || 16) + "px";
-  var cols = isSv ? 3 : (tab.cols || 3);
+  var cols = (isSv || isMedia) ? 3 : (tab.cols || 3);
 
   var statCells = document.getElementById("row_stats").getElementsByTagName("td");
   for (var s = 0; s < statCells.length; s++) {
@@ -2825,6 +3761,13 @@ function renderActiveTab() {
     }
   }
   document.getElementById("nowplay_card").style.borderRadius = rad;
+  var npDivs = document.getElementById("row_nowplay").getElementsByTagName("div");
+  for (var nd = 0; nd < npDivs.length; nd++) {
+    if (npDivs[nd].className && npDivs[nd].className.indexOf("ctrl") !== -1 && npDivs[nd].className.indexOf("ctrl_in") === -1) {
+      npDivs[nd].style.borderRadius = rad;
+    }
+  }
+  document.getElementById("vol_card").style.borderRadius = rad;
   document.getElementById("clk_card").style.borderRadius = rad;
   document.getElementById("clk_play_card").style.borderRadius = rad;
   document.getElementById("clk_btn_shutdown").style.borderRadius = rad;
@@ -2832,16 +3775,24 @@ function renderActiveTab() {
 
   var rStats = document.getElementById("row_stats");
   var rNow = document.getElementById("row_nowplay");
+  var rVol = document.getElementById("row_volume");
+  var mHub = document.getElementById("media_hub");
   var sv = layoutCfg.screensaver || {};
-  rStats.style.display = (!isSv && tab.show_stats) ? "block" : "none";
-  rNow.style.display = (!isSv && tab.show_now_playing) ? "block" : "none";
-  if (!isSv) document.getElementById("row_clock_pwr").style.display = "none";
+  rStats.style.display = (!isSv && !isMedia && tab.show_stats) ? "block" : "none";
+  rNow.style.display = (!isSv && !isMedia && tab.show_now_playing) ? "block" : "none";
+  rVol.style.display = (!isSv && !isMedia && tab.show_volume) ? "block" : "none";
+  if (isMedia || !isSv) document.getElementById("row_clock_pwr").style.display = "none";
   document.getElementById("row_clock_main").style.display = isSv ? "block" : "none";
   document.getElementById("row_clock_play").style.display = (isSv && sv.show_player !== false) ? "block" : "none";
+  if (mHub) mHub.style.display = isMedia ? "block" : "none";
 
   var dyn = document.getElementById("dyn_rows");
   dyn.innerHTML = "";
   activeRows = [];
+  if (isMedia) {
+    renderMediaHub((latestData && latestData.media && latestData.media.all_sessions) || [], true);
+    return;
+  }
   if (isSv) {
     var isAna = (sv.style === "analog");
     document.getElementById("clk_analog_wrap").style.display = isAna ? "block" : "none";
@@ -2868,6 +3819,7 @@ function renderActiveTab() {
 
   var fStats = tab.show_stats ? getFlex(tab.stats_flex) : 0;
   var fNow = tab.show_now_playing ? getFlex(tab.nowplay_flex) : 0;
+  var fVol = tab.show_volume ? getFlex(tab.volume_flex) : 0;
   var tileFlexes = [];
   for (var rf = 0; rf < rowCount; rf++) {
     tileFlexes.push(getFlex(tab.row_flex && tab.row_flex[rf]));
@@ -2875,6 +3827,7 @@ function renderActiveTab() {
 
   if (tab.show_stats) activeRows.push({el: rStats, flex: fStats});
   if (tab.show_now_playing) activeRows.push({el: rNow, flex: fNow});
+  if (tab.show_volume) activeRows.push({el: rVol, flex: fVol});
 
   for (var r = 0; r < rowCount; r++) {
     var rowDiv = document.createElement("div");
@@ -3348,7 +4301,7 @@ function hitTile(tileId) {
 
 function hit(cmd) {
   var now = new Date().getTime();
-  var cd = (cmd === "vol_up" || cmd === "vol_down") ? 120 : 250;
+  var cd = (cmd === "vol_up" || cmd === "vol_down") ? 120 : ((cmd === "seek_back" || cmd === "seek_fwd") ? 150 : 250);
   if (lastHitMs[cmd] && (now - lastHitMs[cmd] < cd)) return;
   lastHitMs[cmd] = now;
 
@@ -3361,9 +4314,829 @@ function hit(cmd) {
   var x = new XMLHttpRequest();
   x.open("POST", "/cmd/" + cmd + "?t=" + now, true);
   x.send();
-  if (cmd === "play_pause" || cmd === "next" || cmd === "prev") {
+  if (cmd === "play_pause" || cmd === "next" || cmd === "prev" || cmd === "seek_back" || cmd === "seek_fwd") {
     setTimeout(updateStatus, 250);
     setTimeout(updateStatus, 700);
+  }
+}
+
+var VOL_BARS = 24;
+var volBarEls = [];
+var volLevel = 50;
+var volMuted = false;
+var volDragging = false;
+var volLockUntil = 0;
+var volSendTimer = null;
+var volPendingSend = null;
+
+function renderVolume(lvl, muted) {
+  volLevel = Math.max(0, Math.min(100, Math.round(lvl)));
+  volMuted = !!muted;
+  var activeCount = (volLevel <= 0) ? 0 : Math.max(1, Math.round((volLevel / 100) * VOL_BARS));
+  for (var i = 0; i < volBarEls.length; i++) {
+    volBarEls[i].className = (i < activeCount) ? (volMuted ? "vol_bar on muted" : "vol_bar on") : "vol_bar";
+  }
+  var pct = document.getElementById("vol_pct");
+  var btn = document.getElementById("vol_mute_btn");
+  var icoOn = document.getElementById("vol_ico_on");
+  var icoOff = document.getElementById("vol_ico_off");
+  if (pct) pct.textContent = volMuted ? ("Muted (" + volLevel + "%)") : (volLevel + "%");
+  if (btn) btn.className = volMuted ? "vol_mute_btn muted" : "vol_mute_btn";
+  if (icoOn) icoOn.style.display = volMuted ? "none" : "block";
+  if (icoOff) icoOff.style.display = volMuted ? "block" : "none";
+}
+
+function postVolume(payload) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/volume?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify(payload));
+}
+
+function sendVolume(lvl, immediate) {
+  volPendingSend = lvl;
+  volLockUntil = new Date().getTime() + 700;
+  if (immediate) {
+    if (volSendTimer) { clearTimeout(volSendTimer); volSendTimer = null; }
+    var v = volPendingSend;
+    volPendingSend = null;
+    postVolume({level: v});
+    return;
+  }
+  if (!volSendTimer) {
+    volSendTimer = setTimeout(function() {
+      volSendTimer = null;
+      if (volPendingSend !== null) {
+        var v2 = volPendingSend;
+        volPendingSend = null;
+        postVolume({level: v2});
+      }
+    }, 60);
+  }
+}
+
+function toggleMute() {
+  volLockUntil = new Date().getTime() + 700;
+  renderVolume(volLevel, !volMuted);
+  postVolume({mute: "toggle"});
+}
+
+function volPctFromX(clientX) {
+  var track = document.getElementById("vol_track");
+  if (!track) return volLevel;
+  var rect = track.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return volLevel;
+  var pct = ((clientX - rect.left) / rect.width) * 100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+function initVolumeSlider() {
+  var barsWrap = document.getElementById("vol_bars");
+  if (barsWrap) {
+    barsWrap.innerHTML = "";
+    volBarEls = [];
+    for (var i = 0; i < VOL_BARS; i++) {
+      var bar = document.createElement("div");
+      bar.className = "vol_bar";
+      bar.style.left = (i * (100 / VOL_BARS) + 0.5).toFixed(2) + "%";
+      bar.style.width = ((100 / VOL_BARS) - 1.0).toFixed(2) + "%";
+      bar.style.height = (14 + (i / (VOL_BARS - 1)) * 86).toFixed(1) + "%";
+      barsWrap.appendChild(bar);
+      volBarEls.push(bar);
+    }
+    renderVolume(volLevel, volMuted);
+  }
+  var track = document.getElementById("vol_track");
+  if (!track) return;
+  function onStart(clientX) {
+    volDragging = true;
+    var v = volPctFromX(clientX);
+    renderVolume(v, v > 0 ? false : volMuted);
+    sendVolume(v, false);
+  }
+  function onMove(clientX) {
+    if (!volDragging) return;
+    var v = volPctFromX(clientX);
+    renderVolume(v, v > 0 ? false : volMuted);
+    sendVolume(v, false);
+  }
+  function onEnd() {
+    if (!volDragging) return;
+    volDragging = false;
+    sendVolume(volLevel, true);
+  }
+  if (track.addEventListener) {
+    track.addEventListener("touchstart", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onStart(e.touches[0].clientX);
+    }, false);
+    track.addEventListener("touchmove", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onMove(e.touches[0].clientX);
+    }, false);
+    track.addEventListener("touchend", function() { onEnd(); }, false);
+    track.addEventListener("touchcancel", function() { onEnd(); }, false);
+    track.addEventListener("mousedown", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      onStart(e.clientX);
+    }, false);
+    window.addEventListener("mousemove", function(e) {
+      if (volDragging) onMove(e.clientX);
+    }, false);
+    window.addEventListener("mouseup", function() {
+      if (volDragging) onEnd();
+    }, false);
+  }
+}
+
+var mediaPos = 0;
+var mediaDur = 0;
+var seekDragging = false;
+var seekLockUntil = 0;
+var seekTargetPos = 0;
+
+function fmtTime(sec) {
+  var s = Math.max(0, Math.floor(sec || 0));
+  var m = Math.floor(s / 60);
+  var r = s % 60;
+  return m + ":" + (r < 10 ? "0" : "") + r;
+}
+
+function renderSeeker(pos, dur, accent) {
+  var pb = document.getElementById("prog_bar");
+  var th = document.getElementById("prog_thumb");
+  var curEl = document.getElementById("prog_cur");
+  var durEl = document.getElementById("prog_dur");
+  var pct = (dur > 0) ? Math.min(100, Math.max(0, (pos / dur) * 100)) : 0;
+  if (pb) {
+    if (accent) pb.style.backgroundColor = accent;
+    pb.style.width = pct.toFixed(1) + "%";
+  }
+  if (th) {
+    th.style.left = pct.toFixed(1) + "%";
+    th.style.display = (dur > 0) ? "block" : "none";
+  }
+  if (curEl) curEl.textContent = fmtTime(pos);
+  if (durEl) durEl.textContent = fmtTime(dur);
+}
+
+function postSeek(posSec) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/seek?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify({pos: posSec}));
+  setTimeout(updateStatus, 250);
+  setTimeout(updateStatus, 700);
+}
+
+function seekPosFromX(clientX) {
+  var wrap = document.getElementById("prog_wrap");
+  if (!wrap || mediaDur <= 0) return 0;
+  var rect = wrap.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return 0;
+  var pct = (clientX - rect.left) / rect.width;
+  if (pct < 0) pct = 0;
+  if (pct > 1) pct = 1;
+  return pct * mediaDur;
+}
+
+function initMediaSeeker() {
+  var touch = document.getElementById("prog_touch");
+  if (!touch) return;
+  function onStart(clientX) {
+    if (mediaDur <= 0) return;
+    seekDragging = true;
+    seekTargetPos = seekPosFromX(clientX);
+    renderSeeker(seekTargetPos, mediaDur, lastAccent);
+  }
+  function onMove(clientX) {
+    if (!seekDragging || mediaDur <= 0) return;
+    seekTargetPos = seekPosFromX(clientX);
+    renderSeeker(seekTargetPos, mediaDur, lastAccent);
+  }
+  function onEnd() {
+    if (!seekDragging) return;
+    seekDragging = false;
+    seekLockUntil = new Date().getTime() + 900;
+    postSeek(seekTargetPos);
+  }
+  if (touch.addEventListener) {
+    touch.addEventListener("touchstart", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onStart(e.touches[0].clientX);
+    }, false);
+    touch.addEventListener("touchmove", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onMove(e.touches[0].clientX);
+    }, false);
+    touch.addEventListener("touchend", function() { onEnd(); }, false);
+    touch.addEventListener("touchcancel", function() { onEnd(); }, false);
+    touch.addEventListener("mousedown", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      onStart(e.clientX);
+    }, false);
+    window.addEventListener("mousemove", function(e) {
+      if (seekDragging) onMove(e.clientX);
+    }, false);
+    window.addEventListener("mouseup", function() {
+      if (seekDragging) onEnd();
+    }, false);
+  }
+}
+
+var lastSrcSig = "";
+var srcMenuOpen = false;
+var srcOptEls = [];
+var srcActiveIdx = -1;
+
+function moveSrcThumb(idx) {
+  srcActiveIdx = idx;
+  var th = document.getElementById("np_src_thumb");
+  if (!th) return;
+  for (var i = 0; i < srcOptEls.length; i++) {
+    srcOptEls[i].className = (i === idx) ? "np_src_opt active" : "np_src_opt";
+  }
+  if (idx < 0 || idx >= srcOptEls.length) {
+    th.style.width = "0px";
+    return;
+  }
+  var cell = srcOptEls[idx];
+  if (cell.offsetWidth > 0) {
+    th.style.left = cell.offsetLeft + "px";
+    th.style.width = cell.offsetWidth + "px";
+  } else {
+    var pct = 100 / Math.max(1, srcOptEls.length);
+    th.style.left = (idx * pct).toFixed(2) + "%";
+    th.style.width = pct.toFixed(2) + "%";
+  }
+}
+
+function toggleSrcMenu(ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  srcMenuOpen = !srcMenuOpen;
+  var menu = document.getElementById("np_src_menu");
+  if (menu) menu.style.display = srcMenuOpen ? "block" : "none";
+}
+
+function selectMediaSession(sid, optIdx) {
+  srcMenuOpen = false;
+  var menu = document.getElementById("np_src_menu");
+  if (menu) menu.style.display = "none";
+  if (typeof optIdx === "number") moveSrcThumb(optIdx);
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/media_session?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify({id: sid}));
+  setTimeout(updateStatus, 150);
+  setTimeout(updateStatus, 450);
+}
+
+function renderMediaSources(sessions, activeId) {
+  var bar = document.getElementById("np_src_bar");
+  var rowEl = document.getElementById("np_src_row");
+  var menuEl = document.getElementById("np_src_menu");
+  if (!bar || !rowEl || !menuEl) return;
+  if (!sessions || !sessions.length) {
+    lastSrcSig = "";
+    srcMenuOpen = false;
+    srcOptEls = [];
+    srcActiveIdx = -1;
+    bar.style.display = "none";
+    rowEl.innerHTML = "";
+    menuEl.style.display = "none";
+    return;
+  }
+  var sig = activeId + "|";
+  for (var k = 0; k < sessions.length; k++) {
+    sig += sessions[k].id + ":" + sessions[k].name + ":" + (sessions[k].playing ? "1" : "0") + ";";
+  }
+  if (sig === lastSrcSig) return;
+  lastSrcSig = sig;
+
+  bar.style.display = "block";
+  rowEl.innerHTML = "";
+  menuEl.innerHTML = "";
+  srcOptEls = [];
+
+  var inline = [];
+  var overflow = [];
+  if (sessions.length <= 3) {
+    inline = sessions.slice(0);
+  } else {
+    inline = sessions.slice(0, 3);
+    overflow = sessions.slice(3);
+    var activeInOverflow = -1;
+    for (var oi = 0; oi < overflow.length; oi++) {
+      if (overflow[oi].id === activeId) { activeInOverflow = oi; break; }
+    }
+    if (activeInOverflow !== -1) {
+      var displaced = inline[2];
+      inline[2] = overflow[activeInOverflow];
+      overflow[activeInOverflow] = displaced;
+    }
+  }
+
+  var activeIdx = 0;
+  for (var i = 0; i < inline.length; i++) {
+    var s = inline[i];
+    if (s.id === activeId) activeIdx = i;
+    var td = document.createElement("td");
+    td.className = (s.id === activeId) ? "np_src_opt active" : "np_src_opt";
+    var dot = document.createElement("span");
+    dot.className = s.playing ? "np_src_dot play" : "np_src_dot";
+    td.appendChild(dot);
+    td.appendChild(document.createTextNode(s.name || "Media"));
+    (function(sid, idx) {
+      td.onclick = function() { selectMediaSession(sid, idx); };
+    })(s.id, i);
+    rowEl.appendChild(td);
+    srcOptEls.push(td);
+  }
+
+  if (overflow.length > 0) {
+    var more = document.createElement("td");
+    more.className = "np_src_more";
+    more.textContent = "+" + overflow.length + " \u25BE";
+    more.onclick = function(ev) { toggleSrcMenu(ev); };
+    rowEl.appendChild(more);
+    for (var j = 0; j < overflow.length; j++) {
+      var o = overflow[j];
+      var item = document.createElement("div");
+      item.className = (o.id === activeId) ? "np_src_item active" : "np_src_item";
+      var odot = document.createElement("span");
+      odot.className = o.playing ? "np_src_dot play" : "np_src_dot";
+      item.appendChild(odot);
+      item.appendChild(document.createTextNode(o.name || "Media"));
+      (function(sid) {
+        item.onclick = function() { selectMediaSession(sid); };
+      })(o.id);
+      menuEl.appendChild(item);
+    }
+  } else {
+    srcMenuOpen = false;
+    menuEl.style.display = "none";
+  }
+
+  moveSrcThumb(activeIdx);
+  setTimeout(function() { moveSrcThumb(activeIdx); }, 40);
+}
+
+var NP_VOL_BARS = 20;
+var npVolBarEls = [];
+var appVolProc = "";
+var appVolLevel = 100;
+var appVolMuted = false;
+var appVolDragging = false;
+var appVolLockUntil = 0;
+var appVolSendTimer = null;
+var appVolPending = null;
+
+function renderAppVolume(av) {
+  var row = document.getElementById("np_appvol_row");
+  if (!row) return;
+  if (!av || !av.proc) {
+    appVolProc = "";
+    row.style.display = "none";
+    return;
+  }
+  row.style.display = "";
+  appVolProc = av.proc;
+  appVolLevel = Math.max(0, Math.min(100, Math.round(av.level)));
+  appVolMuted = !!av.muted;
+  var activeCount = (appVolLevel <= 0) ? 0 : Math.max(1, Math.round((appVolLevel / 100) * NP_VOL_BARS));
+  for (var i = 0; i < npVolBarEls.length; i++) {
+    npVolBarEls[i].className = (i < activeCount) ? (appVolMuted ? "np_vol_bar on muted" : "np_vol_bar on") : "np_vol_bar";
+  }
+  var pct = document.getElementById("np_vol_pct");
+  var btn = document.getElementById("np_vol_mute");
+  var icoOn = document.getElementById("np_ico_on");
+  var icoOff = document.getElementById("np_ico_off");
+  if (pct) pct.textContent = appVolMuted ? ("Muted (" + appVolLevel + "%)") : (appVolLevel + "%");
+  if (btn) btn.className = appVolMuted ? "np_vol_mute muted" : "np_vol_mute";
+  if (icoOn) icoOn.style.display = appVolMuted ? "none" : "block";
+  if (icoOff) icoOff.style.display = appVolMuted ? "block" : "none";
+}
+
+function postAppVolume(payload) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/app_volume?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify(payload));
+}
+
+function sendAppVolume(lvl, immediate) {
+  if (!appVolProc) return;
+  appVolPending = lvl;
+  appVolLockUntil = new Date().getTime() + 700;
+  if (immediate) {
+    if (appVolSendTimer) { clearTimeout(appVolSendTimer); appVolSendTimer = null; }
+    var v = appVolPending;
+    appVolPending = null;
+    postAppVolume({proc: appVolProc, level: v});
+    return;
+  }
+  if (!appVolSendTimer) {
+    appVolSendTimer = setTimeout(function() {
+      appVolSendTimer = null;
+      if (appVolPending !== null && appVolProc) {
+        var v2 = appVolPending;
+        appVolPending = null;
+        postAppVolume({proc: appVolProc, level: v2});
+      }
+    }, 60);
+  }
+}
+
+function toggleAppMute() {
+  if (!appVolProc) return;
+  appVolLockUntil = new Date().getTime() + 700;
+  renderAppVolume({proc: appVolProc, level: appVolLevel, muted: !appVolMuted});
+  postAppVolume({proc: appVolProc, mute: "toggle"});
+}
+
+function appVolPctFromX(clientX) {
+  var track = document.getElementById("np_vol_track");
+  if (!track) return appVolLevel;
+  var rect = track.getBoundingClientRect();
+  if (!rect || rect.width <= 0) return appVolLevel;
+  var pct = ((clientX - rect.left) / rect.width) * 100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+function initAppVolumeSlider() {
+  var barsWrap = document.getElementById("np_vol_bars");
+  if (barsWrap) {
+    barsWrap.innerHTML = "";
+    npVolBarEls = [];
+    for (var i = 0; i < NP_VOL_BARS; i++) {
+      var bar = document.createElement("div");
+      bar.className = "np_vol_bar";
+      bar.style.left = (i * (100 / NP_VOL_BARS) + 0.6).toFixed(2) + "%";
+      bar.style.width = ((100 / NP_VOL_BARS) - 1.2).toFixed(2) + "%";
+      bar.style.height = (18 + (i / (NP_VOL_BARS - 1)) * 82).toFixed(1) + "%";
+      barsWrap.appendChild(bar);
+      npVolBarEls.push(bar);
+    }
+  }
+  var track = document.getElementById("np_vol_track");
+  if (!track) return;
+  function onStart(clientX) {
+    if (!appVolProc) return;
+    appVolDragging = true;
+    var v = appVolPctFromX(clientX);
+    renderAppVolume({proc: appVolProc, level: v, muted: v > 0 ? false : appVolMuted});
+    sendAppVolume(v, false);
+  }
+  function onMove(clientX) {
+    if (!appVolDragging || !appVolProc) return;
+    var v = appVolPctFromX(clientX);
+    renderAppVolume({proc: appVolProc, level: v, muted: v > 0 ? false : appVolMuted});
+    sendAppVolume(v, false);
+  }
+  function onEnd() {
+    if (!appVolDragging) return;
+    appVolDragging = false;
+    sendAppVolume(appVolLevel, true);
+  }
+  if (track.addEventListener) {
+    track.addEventListener("touchstart", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onStart(e.touches[0].clientX);
+    }, false);
+    track.addEventListener("touchmove", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      if (e.touches && e.touches.length) onMove(e.touches[0].clientX);
+    }, false);
+    track.addEventListener("touchend", function() { onEnd(); }, false);
+    track.addEventListener("touchcancel", function() { onEnd(); }, false);
+    track.addEventListener("mousedown", function(e) {
+      if (e.preventDefault) e.preventDefault();
+      onStart(e.clientX);
+    }, false);
+    window.addEventListener("mousemove", function(e) {
+      if (appVolDragging) onMove(e.clientX);
+    }, false);
+    window.addEventListener("mouseup", function() {
+      if (appVolDragging) onEnd();
+    }, false);
+  }
+}
+
+var lastMhSig = "";
+var mhSeekDrag = {};
+var mhSeekLock = {};
+var mhVolDrag = {};
+var mhVolLock = {};
+var mhThumbRevs = {};
+
+function postMediaCmd(sid, cmd) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/media_cmd?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify({session_id: sid, cmd: cmd}));
+  setTimeout(updateStatus, 220);
+  setTimeout(updateStatus, 650);
+}
+
+function postMediaSeekSid(sid, posSec) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/seek?t=" + new Date().getTime(), true);
+  x.setRequestHeader("Content-Type", "application/json");
+  x.send(JSON.stringify({session_id: sid, pos: posSec}));
+  setTimeout(updateStatus, 250);
+  setTimeout(updateStatus, 700);
+}
+
+function updateMhCardSeeker(idx, pos, dur, accent) {
+  var bar = document.getElementById("mh_pbar_" + idx);
+  var th = document.getElementById("mh_pth_" + idx);
+  var cEl = document.getElementById("mh_cur_" + idx);
+  var dEl = document.getElementById("mh_dur_" + idx);
+  var pct = (dur > 0) ? Math.min(100, Math.max(0, (pos / dur) * 100)) : 0;
+  if (bar) {
+    if (accent) bar.style.backgroundColor = accent;
+    bar.style.width = pct.toFixed(1) + "%";
+  }
+  if (th) {
+    th.style.left = pct.toFixed(1) + "%";
+    th.style.display = (dur > 0) ? "block" : "none";
+  }
+  if (cEl) cEl.textContent = fmtTime(pos);
+  if (dEl) dEl.textContent = fmtTime(dur);
+}
+
+function updateMhCardVol(idx, av) {
+  var row = document.getElementById("mh_avrow_" + idx);
+  if (!row) return;
+  if (!av || !av.proc) {
+    row.style.display = "none";
+    return;
+  }
+  row.style.display = "block";
+  var lvl = Math.max(0, Math.min(100, Math.round(av.level)));
+  var muted = !!av.muted;
+  var bars = document.getElementById("mh_vbars_" + idx);
+  if (bars) {
+    var ch = bars.children;
+    var act = (lvl <= 0) ? 0 : Math.max(1, Math.round((lvl / 100) * ch.length));
+    for (var i = 0; i < ch.length; i++) {
+      ch[i].className = (i < act) ? (muted ? "np_vol_bar on muted" : "np_vol_bar on") : "np_vol_bar";
+    }
+  }
+  var pct = document.getElementById("mh_vpct_" + idx);
+  var btn = document.getElementById("mh_vmute_" + idx);
+  var onI = document.getElementById("mh_von_" + idx);
+  var offI = document.getElementById("mh_voff_" + idx);
+  if (pct) pct.textContent = muted ? ("Muted (" + lvl + "%)") : (lvl + "%");
+  if (btn) btn.className = muted ? "np_vol_mute muted" : "np_vol_mute";
+  if (onI) onI.style.display = muted ? "none" : "block";
+  if (offI) offI.style.display = muted ? "block" : "none";
+}
+
+function bindMhCardEvents(idx, sid, proc, durVal, accentVal, lvlVal, mutedVal) {
+  var touch = document.getElementById("mh_ptouch_" + idx);
+  var wrap = document.getElementById("mh_pwrap_" + idx);
+  if (touch && wrap) {
+    var dragPos = 0;
+    function sPos(cx) {
+      var d = parseFloat(touch.getAttribute("data-dur") || "0") || 0;
+      if (d <= 0) return 0;
+      var r = wrap.getBoundingClientRect();
+      if (!r || r.width <= 0) return 0;
+      var p = (cx - r.left) / r.width;
+      if (p < 0) p = 0;
+      if (p > 1) p = 1;
+      return p * d;
+    }
+    function sStart(cx) {
+      var d = parseFloat(touch.getAttribute("data-dur") || "0") || 0;
+      if (d <= 0) return;
+      mhSeekDrag[sid] = true;
+      dragPos = sPos(cx);
+      updateMhCardSeeker(idx, dragPos, d, touch.getAttribute("data-acc") || "#6366f1");
+    }
+    function sMove(cx) {
+      if (!mhSeekDrag[sid]) return;
+      var d = parseFloat(touch.getAttribute("data-dur") || "0") || 0;
+      dragPos = sPos(cx);
+      updateMhCardSeeker(idx, dragPos, d, touch.getAttribute("data-acc") || "#6366f1");
+    }
+    function sEnd() {
+      if (!mhSeekDrag[sid]) return;
+      mhSeekDrag[sid] = false;
+      mhSeekLock[sid] = new Date().getTime() + 900;
+      postMediaSeekSid(sid, dragPos);
+    }
+    if (touch.addEventListener) {
+      touch.addEventListener("touchstart", function(e) { if (e.preventDefault) e.preventDefault(); if (e.touches && e.touches.length) sStart(e.touches[0].clientX); }, false);
+      touch.addEventListener("touchmove", function(e) { if (e.preventDefault) e.preventDefault(); if (e.touches && e.touches.length) sMove(e.touches[0].clientX); }, false);
+      touch.addEventListener("touchend", function() { sEnd(); }, false);
+      touch.addEventListener("touchcancel", function() { sEnd(); }, false);
+      touch.addEventListener("mousedown", function(e) { if (e.preventDefault) e.preventDefault(); sStart(e.clientX); }, false);
+      window.addEventListener("mousemove", function(e) { if (mhSeekDrag[sid]) sMove(e.clientX); }, false);
+      window.addEventListener("mouseup", function() { if (mhSeekDrag[sid]) sEnd(); }, false);
+    }
+  }
+
+  var vtrack = document.getElementById("mh_vtrack_" + idx);
+  if (vtrack) {
+    var vTimer = null;
+    var vPend = null;
+    function vFromX(cx) {
+      var r = vtrack.getBoundingClientRect();
+      if (!r || r.width <= 0) return 100;
+      return Math.max(0, Math.min(100, Math.round(((cx - r.left) / r.width) * 100)));
+    }
+    function vSend(lvl, imm) {
+      var pr = vtrack.getAttribute("data-proc") || "";
+      if (!pr) return;
+      vPend = lvl;
+      mhVolLock[sid] = new Date().getTime() + 700;
+      if (imm) {
+        if (vTimer) { clearTimeout(vTimer); vTimer = null; }
+        var vv = vPend; vPend = null;
+        postAppVolume({proc: pr, level: vv});
+        return;
+      }
+      if (!vTimer) {
+        vTimer = setTimeout(function() {
+          vTimer = null;
+          if (vPend !== null) {
+            var vv2 = vPend; vPend = null;
+            postAppVolume({proc: pr, level: vv2});
+          }
+        }, 60);
+      }
+    }
+    function vStart(cx) {
+      var pr = vtrack.getAttribute("data-proc") || "";
+      if (!pr) return;
+      mhVolDrag[sid] = true;
+      var v = vFromX(cx);
+      vtrack.setAttribute("data-lvl", String(v));
+      updateMhCardVol(idx, {proc: pr, level: v, muted: false});
+      vSend(v, false);
+    }
+    function vMove(cx) {
+      if (!mhVolDrag[sid]) return;
+      var pr = vtrack.getAttribute("data-proc") || "";
+      var v = vFromX(cx);
+      vtrack.setAttribute("data-lvl", String(v));
+      updateMhCardVol(idx, {proc: pr, level: v, muted: false});
+      vSend(v, false);
+    }
+    function vEnd() {
+      if (!mhVolDrag[sid]) return;
+      mhVolDrag[sid] = false;
+      var v = parseInt(vtrack.getAttribute("data-lvl") || "100", 10);
+      vSend(isNaN(v) ? 100 : v, true);
+    }
+    if (vtrack.addEventListener) {
+      vtrack.addEventListener("touchstart", function(e) { if (e.preventDefault) e.preventDefault(); if (e.touches && e.touches.length) vStart(e.touches[0].clientX); }, false);
+      vtrack.addEventListener("touchmove", function(e) { if (e.preventDefault) e.preventDefault(); if (e.touches && e.touches.length) vMove(e.touches[0].clientX); }, false);
+      vtrack.addEventListener("touchend", function() { vEnd(); }, false);
+      vtrack.addEventListener("touchcancel", function() { vEnd(); }, false);
+      vtrack.addEventListener("mousedown", function(e) { if (e.preventDefault) e.preventDefault(); vStart(e.clientX); }, false);
+      window.addEventListener("mousemove", function(e) { if (mhVolDrag[sid]) vMove(e.clientX); }, false);
+      window.addEventListener("mouseup", function() { if (mhVolDrag[sid]) vEnd(); }, false);
+    }
+  }
+
+  var btnPrev = document.getElementById("mh_prev_" + idx);
+  var btnSb = document.getElementById("mh_sb_" + idx);
+  var btnPp = document.getElementById("mh_pp_" + idx);
+  var btnSf = document.getElementById("mh_sf_" + idx);
+  var btnNext = document.getElementById("mh_next_" + idx);
+  var btnMute = document.getElementById("mh_vmute_" + idx);
+  if (btnPrev) btnPrev.onclick = function() { postMediaCmd(sid, "prev"); };
+  if (btnSb) btnSb.onclick = function() { postMediaCmd(sid, "seek_back"); };
+  if (btnPp) btnPp.onclick = function() { postMediaCmd(sid, "play_pause"); };
+  if (btnSf) btnSf.onclick = function() { postMediaCmd(sid, "seek_fwd"); };
+  if (btnNext) btnNext.onclick = function() { postMediaCmd(sid, "next"); };
+  if (btnMute) btnMute.onclick = function() { toggleMhAppMute(idx, sid); };
+}
+
+function toggleMhAppMute(idx, sid) {
+  var vt = document.getElementById("mh_vtrack_" + idx);
+  if (!vt) return;
+  var pr = vt.getAttribute("data-proc") || "";
+  if (!pr) return;
+  var curM = (vt.getAttribute("data-muted") === "1");
+  var lvl = parseInt(vt.getAttribute("data-lvl") || "100", 10) || 100;
+  vt.setAttribute("data-muted", curM ? "0" : "1");
+  mhVolLock[sid] = new Date().getTime() + 700;
+  updateMhCardVol(idx, {proc: pr, level: lvl, muted: !curM});
+  postAppVolume({proc: pr, mute: "toggle"});
+}
+
+function renderMediaHub(list, forceRebuild) {
+  var hub = document.getElementById("media_hub");
+  if (!hub) return;
+  var rad = (layoutCfg && layoutCfg.radius ? layoutCfg.radius : 16) + "px";
+  if (!list || !list.length) {
+    lastMhSig = "";
+    hub.innerHTML = '<div class="mh_empty" style="border-radius:' + rad + ';">No active media players on PC</div>';
+    return;
+  }
+  var sig = "";
+  for (var k = 0; k < list.length; k++) sig += list[k].id + "|";
+  if (forceRebuild || sig !== lastMhSig) {
+    lastMhSig = sig;
+    mhThumbRevs = {};
+    var html = "";
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      var barsHtml = "";
+      for (var b = 0; b < NP_VOL_BARS; b++) {
+        var l = (b * (100 / NP_VOL_BARS) + 0.6).toFixed(2);
+        var w = ((100 / NP_VOL_BARS) - 1.2).toFixed(2);
+        var ht = (18 + (b / (NP_VOL_BARS - 1)) * 82).toFixed(1);
+        barsHtml += '<div class="np_vol_bar" style="left:' + l + '%;width:' + w + '%;height:' + ht + '%;"></div>';
+      }
+      html += '<div class="mh_card" id="mh_card_' + i + '" style="border-radius:' + rad + ';">'
+        + '<div class="mh_hdr"><span class="mh_badge"><span class="np_src_dot" id="mh_dot_' + i + '"></span><span id="mh_name_' + i + '"></span></span></div>'
+        + '<table class="np_top"><tr><td style="width:48px;"><img id="mh_thumb_' + i + '" style="width:44px;height:44px;border-radius:10px;background:#2b2540;display:none;"></td>'
+        + '<td style="max-width:0;width:100%;"><div id="mh_song_' + i + '" style="font-size:16px;font-weight:bold;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:10px;"></div>'
+        + '<div id="mh_art_' + i + '" style="font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:10px;margin-top:2px;"></div></td></tr></table>'
+        + '<table class="prog_tbl"><tr><td class="prog_time" id="mh_cur_' + i + '">0:00</td><td style="padding:0 6px;">'
+        + '<div class="prog_touch" id="mh_ptouch_' + i + '"><div class="prog_wrap" id="mh_pwrap_' + i + '"><div id="mh_pbar_' + i + '" style="width:0%;height:8px;background:#6366f1;border-radius:4px;pointer-events:none;"></div>'
+        + '<div id="mh_pth_' + i + '" style="position:absolute;top:-4px;left:0%;width:16px;height:16px;margin-left:-8px;border-radius:8px;background:#ffffff;box-shadow:0 1px 6px rgba(0,0,0,0.65);pointer-events:none;display:none;"></div></div></div>'
+        + '</td><td class="prog_time r" id="mh_dur_' + i + '">0:00</td></tr></table>'
+        + '<div class="mh_ctrls"><table class="np_float_tbl"><tr>'
+        + '<td class="np_first" style="width:16.66%;"><div class="ctrl" id="mh_prev_' + i + '" style="border-radius:' + rad + ';"><div class="ctrl_in"><svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></div></div></td>'
+        + '<td style="width:16.67%;"><div class="ctrl" id="mh_sb_' + i + '" style="border-radius:' + rad + ';"><div class="ctrl_in">-5s</div></div></td>'
+        + '<td style="width:33.34%;"><div class="ctrl primary" id="mh_pp_' + i + '" style="border-radius:' + rad + ';"><div class="ctrl_in">'
+        + '<svg id="mh_play_' + i + '" viewBox="0 0 24 24" fill="#ffffff"><path d="M8 5v14l11-7z"/></svg>'
+        + '<svg id="mh_pause_' + i + '" viewBox="0 0 24 24" fill="#ffffff" style="display:none;"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></div></div></td>'
+        + '<td style="width:16.67%;"><div class="ctrl" id="mh_sf_' + i + '" style="border-radius:' + rad + ';"><div class="ctrl_in">+5s</div></div></td>'
+        + '<td class="np_last" style="width:16.66%;"><div class="ctrl" id="mh_next_' + i + '" style="border-radius:' + rad + ';"><div class="ctrl_in"><svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></div></div></td>'
+        + '</tr></table></div>'
+        + '<div id="mh_avrow_' + i + '" style="display:none;padding-top:6px;"><div class="np_appvol_card"><table class="np_av_tbl"><tr>'
+        + '<td style="width:50px;padding-right:8px;"><div class="np_vol_mute" id="mh_vmute_' + i + '"><div class="vol_mute_in">'
+        + '<svg id="mh_von_' + i + '" viewBox="0 0 24 24" fill="#e2e8f0"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>'
+        + '<svg id="mh_voff_' + i + '" viewBox="0 0 24 24" fill="#fecaca" style="display:none;"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>'
+        + '</div></div></td><td style="height:100%;"><div class="np_vol_track" id="mh_vtrack_' + i + '"><div class="np_vol_bars" id="mh_vbars_' + i + '">' + barsHtml + '</div><div class="np_vol_pct" id="mh_vpct_' + i + '">100%</div></div></td></tr></table></div></div>'
+        + '</div>';
+    }
+    hub.innerHTML = html;
+    for (var j = 0; j < list.length; j++) {
+      var sj = list[j];
+      bindMhCardEvents(j, sj.id, sj.app_vol ? sj.app_vol.proc : "", sj.dur || 0, sj.accent || "#6366f1", sj.app_vol ? sj.app_vol.level : 100, sj.app_vol ? sj.app_vol.muted : false);
+    }
+  }
+
+  var nowMs = new Date().getTime();
+  for (var m = 0; m < list.length; m++) {
+    var item = list[m];
+    var sid = item.id;
+    var acc = item.accent || "#6366f1";
+    var card = document.getElementById("mh_card_" + m);
+    if (card) card.style.borderColor = acc;
+    var dot = document.getElementById("mh_dot_" + m);
+    if (dot) dot.className = item.playing ? "np_src_dot play" : "np_src_dot";
+    var nm = document.getElementById("mh_name_" + m);
+    if (nm) nm.textContent = item.name || "Media";
+    var sg = document.getElementById("mh_song_" + m);
+    if (sg) sg.textContent = item.title || "Nothing Playing";
+    var ar = document.getElementById("mh_art_" + m);
+    if (ar) ar.textContent = item.artist || "";
+    var im = document.getElementById("mh_thumb_" + m);
+    if (im) {
+      if (item.has_thumb) {
+        if (mhThumbRevs[sid] !== item.thumb_rev) {
+          mhThumbRevs[sid] = item.thumb_rev;
+          im.src = "/thumb?sid=" + encodeURIComponent(sid) + "&v=" + item.thumb_rev;
+        }
+        im.style.display = "block";
+      } else {
+        im.style.display = "none";
+      }
+    }
+    var pp = document.getElementById("mh_pp_" + m);
+    if (pp) { pp.style.backgroundColor = acc; pp.style.borderColor = acc; }
+    var plI = document.getElementById("mh_play_" + m);
+    var psI = document.getElementById("mh_pause_" + m);
+    if (plI) plI.style.display = item.playing ? "none" : "block";
+    if (psI) psI.style.display = item.playing ? "block" : "none";
+
+    var pt = document.getElementById("mh_ptouch_" + m);
+    if (pt) { pt.setAttribute("data-dur", String(item.dur || 0)); pt.setAttribute("data-acc", acc); }
+    if (!mhSeekDrag[sid] && nowMs >= (mhSeekLock[sid] || 0)) {
+      updateMhCardSeeker(m, item.pos || 0, item.dur || 0, acc);
+    }
+    var vt = document.getElementById("mh_vtrack_" + m);
+    if (vt && item.app_vol && item.app_vol.proc) {
+      vt.setAttribute("data-proc", item.app_vol.proc);
+      if (!mhVolDrag[sid] && nowMs >= (mhVolLock[sid] || 0)) {
+        vt.setAttribute("data-lvl", String(item.app_vol.level));
+        vt.setAttribute("data-muted", item.app_vol.muted ? "1" : "0");
+      }
+    } else if (vt) {
+      vt.setAttribute("data-proc", "");
+    }
+    if (!mhVolDrag[sid] && nowMs >= (mhVolLock[sid] || 0)) {
+      updateMhCardVol(m, item.app_vol || null);
+    }
   }
 }
 
@@ -3469,6 +5242,7 @@ function updateStatus() {
         renderStats(d.stats);
 
         var m = d.media;
+        renderMediaSources(m.sessions || [], m.session_id || "");
         document.getElementById("song").textContent = m.title;
         document.getElementById("artist").textContent = m.artist;
         document.getElementById("clk_song").textContent = m.title;
@@ -3491,12 +5265,12 @@ function updateStatus() {
         document.getElementById("nowplay_card").style.borderColor = accent;
         document.getElementById("pp_btn").style.backgroundColor = accent;
         document.getElementById("pp_btn").style.borderColor = accent;
-        var pb = document.getElementById("prog_bar");
-        pb.style.backgroundColor = accent;
-        var pct = (m.dur > 0) ? Math.min(100, Math.max(0, (m.pos / m.dur) * 100)) : 0;
-        pb.style.width = pct.toFixed(1) + "%";
-
         var nowMs = new Date().getTime();
+        mediaDur = m.dur || 0;
+        mediaPos = m.pos || 0;
+        if (!seekDragging && nowMs >= seekLockUntil) {
+          renderSeeker(mediaPos, mediaDur, accent);
+        }
         var srvPlaying = !!m.playing;
         if (optimisticTarget !== null) {
           if (srvPlaying === optimisticTarget || nowMs >= optimisticUntil) {
@@ -3508,6 +5282,15 @@ function updateStatus() {
         } else {
           lastPlaying = srvPlaying;
           applyPlayIcons(lastPlaying);
+        }
+        if (d.volume && !volDragging && nowMs >= volLockUntil) {
+          renderVolume(d.volume.level, d.volume.muted);
+        }
+        if (!appVolDragging && nowMs >= appVolLockUntil) {
+          renderAppVolume(m.app_vol || null);
+        }
+        if (currentTab === "__media__") {
+          renderMediaHub(m.all_sessions || [], false);
         }
       } catch (e) {}
       scheduleStatus(600);
@@ -3670,6 +5453,9 @@ function pollAudio() {
 
 tickClockAndPomo();
 setInterval(tickClockAndPomo, 1000);
+initVolumeSlider();
+initAppVolumeSlider();
+initMediaSeeker();
 fetchLayout();
 requestWakeLock();
 updateStatus();
@@ -3810,11 +5596,21 @@ class Handler(BaseHTTPRequestHandler):
                 if media_copy.get("playing") and media_copy.get("dur", 0) > 0 and _media_pos_ts > 0:
                     elapsed = max(0.0, time.monotonic() - _media_pos_ts)
                     media_copy["pos"] = round(min(media_copy["dur"], media_copy["pos"] + elapsed), 1)
+                if _media_pos_ts > 0 and media_copy.get("all_sessions"):
+                    elapsed_all = max(0.0, time.monotonic() - _media_pos_ts)
+                    adv = []
+                    for s_item in media_copy["all_sessions"]:
+                        sc = dict(s_item)
+                        if sc.get("playing") and sc.get("dur", 0) > 0:
+                            sc["pos"] = round(min(sc["dur"], sc["pos"] + elapsed_all), 1)
+                        adv.append(sc)
+                    media_copy["all_sessions"] = adv
                 payload = {
                     "boot": STATE["boot"],
                     "stats": STATE["stats"],
                     "media": media_copy,
                     "weather": STATE["weather"],
+                    "volume": dict(STATE["volume"]),
                 }
             with CONFIG_LOCK:
                 payload["config_rev"] = CONFIG_REV
@@ -3853,8 +5649,19 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_bytes(404, "text/plain", b"")
         elif self.path.startswith("/thumb"):
-            with STATE_LOCK:
-                tb = STATE["thumb_bytes"]
+            tb = b""
+            if "sid=" in self.path:
+                try:
+                    qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                    sid = (qs.get("sid") or [""])[0]
+                    if sid:
+                        with STATE_LOCK:
+                            tb = (_session_thumbs.get(sid) or {}).get("bytes") or b""
+                except Exception:
+                    tb = b""
+            if not tb:
+                with STATE_LOCK:
+                    tb = STATE["thumb_bytes"]
             if tb:
                 self._send_bytes(200, "image/jpeg", tb)
             else:
@@ -3897,6 +5704,177 @@ class Handler(BaseHTTPRequestHandler):
                 return
             res = _browse_exe_dialog()
             self._send_bytes(200, "application/json", json.dumps(res).encode("utf-8"))
+        elif self.path.startswith("/api/volume"):
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            if "level" in body:
+                try:
+                    lvl = max(0, min(100, int(round(float(body["level"])))))
+                except Exception:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid level"}')
+                    return
+                with STATE_LOCK:
+                    vol = dict(STATE.get("volume") or {"level": 50, "muted": False})
+                    vol["level"] = lvl
+                    if lvl > 0:
+                        vol["muted"] = False
+                    STATE["volume"] = vol
+                _send_audio_cmd(f"VOL {lvl}")
+            if "mute" in body:
+                m_val = body["mute"]
+                if m_val == "toggle":
+                    with STATE_LOCK:
+                        vol = dict(STATE.get("volume") or {"level": 50, "muted": False})
+                        vol["muted"] = not bool(vol.get("muted", False))
+                        STATE["volume"] = vol
+                    _send_audio_cmd("MUTE")
+                else:
+                    m_bool = bool(m_val)
+                    with STATE_LOCK:
+                        vol = dict(STATE.get("volume") or {"level": 50, "muted": False})
+                        vol["muted"] = m_bool
+                        STATE["volume"] = vol
+                    _send_audio_cmd("MUTE 1" if m_bool else "MUTE 0")
+            with STATE_LOCK:
+                vol_out = dict(STATE["volume"])
+            self._send_bytes(200, "application/json", json.dumps({"ok": True, "volume": vol_out}).encode("utf-8"))
+        elif self.path.startswith("/api/seek"):
+            global _media_pos_ts, _pending_seek, _pending_seek_abs, _pending_seek_sid
+            if not MEDIA_OK:
+                self._send_bytes(200, "application/json", b'{"ok":false,"error":"Media control not available"}')
+                return
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            target_sid = str(body.get("session_id") or "").strip()
+            with STATE_LOCK:
+                m_cur = STATE.get("media") or {}
+                dur = float(m_cur.get("dur") or 0.0)
+                if target_sid and m_cur.get("all_sessions"):
+                    for s_it in m_cur["all_sessions"]:
+                        if s_it.get("id") == target_sid:
+                            dur = float(s_it.get("dur") or 0.0)
+                            break
+            try:
+                if "pos" in body:
+                    target_pos = float(body["pos"])
+                elif "pct" in body:
+                    pct = max(0.0, min(100.0, float(body["pct"])))
+                    target_pos = (dur * pct / 100.0) if dur > 0 else 0.0
+                else:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"Missing pos or pct"}')
+                    return
+            except Exception:
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid seek value"}')
+                return
+            if dur > 0:
+                target_pos = max(0.0, min(dur, target_pos))
+            else:
+                target_pos = max(0.0, target_pos)
+            with STATE_LOCK:
+                if not target_sid or target_sid == STATE["media"].get("session_id"):
+                    STATE["media"]["pos"] = round(target_pos, 1)
+                if target_sid and STATE["media"].get("all_sessions"):
+                    for s_it in STATE["media"]["all_sessions"]:
+                        if s_it.get("id") == target_sid:
+                            s_it["pos"] = round(target_pos, 1)
+                _media_pos_ts = time.monotonic()
+            with _seek_lock:
+                _pending_seek_abs = target_pos
+                _pending_seek = 0.0
+                _pending_seek_sid = target_sid
+            _wake_event.set()
+            self._send_bytes(200, "application/json", json.dumps({"ok": True, "pos": round(target_pos, 1)}).encode("utf-8"))
+        elif self.path.startswith("/api/media_cmd"):
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            cmd = str(body.get("cmd") or "").strip()
+            sid = str(body.get("session_id") or "").strip()
+            if cmd in ("prev", "play_pause", "next"):
+                if not MEDIA_OK:
+                    self._send_bytes(200, "application/json", b'{"ok":false,"error":"Media control not available"}')
+                    return
+                with _media_ctrl_lock:
+                    _pending_media_cmds.append((cmd, sid))
+                _wake_event.set()
+                self._send_bytes(200, "application/json", b'{"ok":true}')
+            elif cmd in ("seek_back", "seek_fwd"):
+                if not MEDIA_OK:
+                    self._send_bytes(200, "application/json", b'{"ok":false,"error":"Media control not available"}')
+                    return
+                delta = -5.0 if cmd == "seek_back" else 5.0
+                with _seek_lock:
+                    _pending_seek += delta
+                    _pending_seek_sid = sid
+                _wake_event.set()
+                self._send_bytes(200, "application/json", b'{"ok":true}')
+            else:
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Unknown media cmd"}')
+        elif self.path.startswith("/api/media_session"):
+            global _selected_session_id
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            sid = str(body.get("id") or "").strip()
+            with _media_ctrl_lock:
+                _selected_session_id = sid
+            _session_changed.set()
+            _media_dirty.set()
+            _wake_event.set()
+            self._send_bytes(200, "application/json", json.dumps({"ok": True, "session_id": sid}).encode("utf-8"))
+        elif self.path.startswith("/api/app_volume"):
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            proc = str(body.get("proc") or "").strip().lower()
+            if not proc or any(c in proc for c in ("\r", "\n")):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Missing proc"}')
+                return
+            if "level" in body:
+                try:
+                    lvl = max(0, min(100, int(round(float(body["level"])))))
+                except Exception:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid level"}')
+                    return
+                with STATE_LOCK:
+                    av_map = dict(STATE.get("app_volumes") or {})
+                    cur = dict(av_map.get(proc) or {"level": 100, "muted": False, "active": False})
+                    cur["level"] = lvl
+                    if lvl > 0:
+                        cur["muted"] = False
+                    av_map[proc] = cur
+                    STATE["app_volumes"] = av_map
+                _send_audio_cmd(f"APPVOL {proc} {lvl}")
+            if "mute" in body:
+                m_val = body["mute"]
+                if m_val == "toggle":
+                    with STATE_LOCK:
+                        av_map = dict(STATE.get("app_volumes") or {})
+                        cur = dict(av_map.get(proc) or {"level": 100, "muted": False, "active": False})
+                        cur["muted"] = not bool(cur.get("muted", False))
+                        av_map[proc] = cur
+                        STATE["app_volumes"] = av_map
+                    _send_audio_cmd(f"APPMUTE {proc}")
+                else:
+                    m_bool = bool(m_val)
+                    with STATE_LOCK:
+                        av_map = dict(STATE.get("app_volumes") or {})
+                        cur = dict(av_map.get(proc) or {"level": 100, "muted": False, "active": False})
+                        cur["muted"] = m_bool
+                        av_map[proc] = cur
+                        STATE["app_volumes"] = av_map
+                    _send_audio_cmd(f"APPMUTE {proc} " + ("1" if m_bool else "0"))
+            with STATE_LOCK:
+                out_av = dict((STATE.get("app_volumes") or {}).get(proc) or {"level": 100, "muted": False})
+            out_av["proc"] = proc
+            self._send_bytes(200, "application/json", json.dumps({"ok": True, "app_vol": out_av}).encode("utf-8"))
         elif self.path.startswith("/api/update/apply"):
             if not self._is_local():
                 self._send_bytes(403, "application/json", b'{"ok":false,"error":"Localhost only"}')

@@ -36,6 +36,7 @@ namespace StartDeckSensorHelper
         private static string BuildJson(Computer comp)
         {
             string cpuTemp = "--", cpuLoad = "--", cpuPower = "--";
+            string mbCpuTemp = "--";
             string gpuTemp = "--", gpuLoad = "--", gpuPower = "--", gpuFan = "--";
             string igpuTemp = "--", igpuLoad = "--", igpuPower = "--";
             string vramTemp = "--", vramLoad = "--";
@@ -48,7 +49,7 @@ namespace StartDeckSensorHelper
                     foreach (ISensor s in hw.Sensors)
                     {
                         string n = (s.Name ?? "").ToLowerInvariant();
-                        if (s.SensorType == SensorType.Temperature && s.Value.HasValue)
+                        if (s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value.Value > 0.0f)
                         {
                             if (n.Contains("tctl") || n.Contains("package") || n.Contains("tdie") || cpuTemp == "--")
                                 cpuTemp = Fmt(s.Value, "1");
@@ -119,8 +120,33 @@ namespace StartDeckSensorHelper
                             ramUsed = Fmt(s.Value, "1");
                     }
                 }
+                else if (hw.HardwareType == HardwareType.Motherboard)
+                {
+                    foreach (ISensor s in hw.Sensors)
+                    {
+                        if (s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value.Value > 0.0f && s.Value.Value < 125.0f)
+                        {
+                            string n = (s.Name ?? "").ToLowerInvariant();
+                            if (n.Contains("cpu") || (mbCpuTemp == "--" && n.Contains("package")))
+                                mbCpuTemp = Fmt(s.Value, "1");
+                        }
+                    }
+                    foreach (IHardware sub in hw.SubHardware)
+                    {
+                        foreach (ISensor s in sub.Sensors)
+                        {
+                            if (s.SensorType == SensorType.Temperature && s.Value.HasValue && s.Value.Value > 0.0f && s.Value.Value < 125.0f)
+                            {
+                                string n = (s.Name ?? "").ToLowerInvariant();
+                                if (n.Contains("cpu") || (mbCpuTemp == "--" && n.Contains("package")))
+                                    mbCpuTemp = Fmt(s.Value, "1");
+                            }
+                        }
+                    }
+                }
             }
 
+            if (cpuTemp == "--" && mbCpuTemp != "--") cpuTemp = mbCpuTemp;
             if (gpuTemp == "--") gpuTemp = igpuTemp;
             if (gpuLoad == "--") gpuLoad = igpuLoad;
             if (gpuPower == "--") gpuPower = igpuPower;
@@ -160,7 +186,7 @@ namespace StartDeckSensorHelper
                 IsCpuEnabled = true,
                 IsGpuEnabled = true,
                 IsMemoryEnabled = true,
-                IsMotherboardEnabled = false,
+                IsMotherboardEnabled = true,
                 IsControllerEnabled = false,
                 IsNetworkEnabled = false,
                 IsStorageEnabled = false
