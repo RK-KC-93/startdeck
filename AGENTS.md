@@ -10,3 +10,10 @@
 ## Release & Git Safety
 - Never push to `prod` without explicit user approval.
 - Never commit user-local files (`deck_config.json`, `deck_usage.json`, `deck_apps.json`, `icon_cache/`, `*.keystore`, `dist/`, `build/`).
+
+## Versioning Scheme
+- Always use the 4-part format `(big release).(new feature add).(bug fix)+(new apk/exe creation)` in `version.py` (for example, `0.0.2+10`):
+  - **1st digit (`big release`)**: Major milestone or breaking release.
+  - **2nd digit (`new feature add`)**: New user-facing feature added.
+  - **3rd digit (`bug fix`)**: Bug fixes or polish without new features.
+  - **4th digit (`+new apk/exe creation`)**: Build/creation number incremented whenever a new EXE/APK build is created (e.g., `+10`).

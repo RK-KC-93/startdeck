@@ -1,7 +1,7 @@
 import re
 
 APP_NAME = "StartDeck"
-VERSION = "0.0.1+9"
+VERSION = "0.0.2+10"
 CHANNEL = "prerelease"
 GITHUB_REPO = "RK-KC-93/startdeck"
 
@@ -11,7 +11,7 @@ def parse_version(tag):
     s = str(tag or "").strip()
     if s.lower().startswith("v"):
         s = s[1:]
-    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?", s)
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:[\.+](\d+))?", s)
     if not m:
         return (0, 0, 0, 0)
     return (
