@@ -119,6 +119,13 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   .conn-chip:hover { border-color: #6366f1; color: #fff; }
   .conn-chip.active { background: #1e1b4b; border-color: #818cf8; color: #fff; }
   .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+  .conn-dot.off { background: #64748b; box-shadow: none; }
+  .conn-act {
+    background: #181b26; border: 1px solid #334155; color: #cbd5e1;
+    border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer;
+  }
+  .conn-act:hover { border-color: #6366f1; color: #fff; }
+  .conn-act.danger:hover { border-color: #ef4444; color: #fecaca; }
   .device-bar select, .device-bar input[type="number"] {
     background: #1d2130; color: #f1f5f9; border: 1px solid #334155;
     border-radius: 6px; padding: 4px 8px; font-size: 12px;
@@ -464,52 +471,16 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     <div class="tab-opts" id="tab_opts"></div>
     <div class="preview-frame" id="preview_frame">
       <div class="device-bar">
-        <span>Preview Size:</span>
-        <select id="dev_preset" onchange="applyDevicePreset(this.value)">
-          <option value="playbook|1024x600">BlackBerry PlayBook (1024 &times; 600)</option>
-          <optgroup label="Popular Tablets">
-            <option value="ipad_10|1180x820">iPad 10th / 11th Gen (1180 &times; 820)</option>
-            <option value="ipad_mini|1133x744">iPad mini (1133 &times; 744)</option>
-            <option value="ipad_pro11|1194x834">iPad Air / Pro 11&quot; (1194 &times; 834)</option>
-            <option value="ipad_pro13|1366x1024">iPad Pro 13&quot; (1366 &times; 1024)</option>
-            <option value="tab_s9|1280x800">Samsung Galaxy Tab S9 / S10 (1280 &times; 800)</option>
-            <option value="tab_s9p|1400x876">Samsung Galaxy Tab S9+ / S10+ (1400 &times; 876)</option>
-            <option value="tab_a9p|1200x750">Samsung Galaxy Tab A9+ (1200 &times; 750)</option>
-            <option value="pixel_tab|1280x800">Google Pixel Tablet (1280 &times; 800)</option>
-            <option value="xiaomi_pad|1280x800">Xiaomi Pad 6 / 7 (1280 &times; 800)</option>
-            <option value="fire_hd10|1280x800">Amazon Fire HD 10 (1280 &times; 800)</option>
-          </optgroup>
-          <optgroup label="Popular Phones">
-            <option value="iphone_16|852x393">iPhone 16 / 15 (852 &times; 393)</option>
-            <option value="iphone_16p|874x402">iPhone 16 Pro (874 &times; 402)</option>
-            <option value="iphone_16pm|956x440">iPhone 16 Pro Max (956 &times; 440)</option>
-            <option value="iphone_14|844x390">iPhone 14 / 13 (844 &times; 390)</option>
-            <option value="iphone_se|667x375">iPhone SE (667 &times; 375)</option>
-            <option value="s24|780x360">Samsung Galaxy S24 / S25 (780 &times; 360)</option>
-            <option value="s24u|915x412">Samsung Galaxy S24 / S25 Ultra (915 &times; 412)</option>
-            <option value="pixel_9|915x412">Google Pixel 8 / 9 (915 &times; 412)</option>
-            <option value="pixel_9xl|960x448">Google Pixel 9 Pro XL (960 &times; 448)</option>
-            <option value="oneplus_13|915x412">OnePlus 12 / 13 (915 &times; 412)</option>
-          </optgroup>
-          <option value="custom">Custom...</option>
-        </select>
-        <input type="number" id="dev_w" min="320" max="2560" value="1024" onchange="applyCustomSize()">
-        <span>&times;</span>
-        <input type="number" id="dev_h" min="320" max="2560" value="600" onchange="applyCustomSize()">
-        <div class="orient-seg" id="dev_orient_seg" role="group" aria-label="Orientation">
-          <div class="orient-thumb"></div>
-          <div class="orient-opt active" id="opt_land" onclick="setOrientation('landscape')">Landscape</div>
-          <div class="orient-opt" id="opt_port" onclick="setOrientation('portrait')">Portrait</div>
-        </div>
+        <span>Devices:</span>
+        <div id="conn_list" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"></div>
+        <button type="button" class="conn-act" id="btn_dev_rename" style="display:none;" onclick="renameSelectedDevice()">Rename</button>
+        <button type="button" class="conn-act" id="btn_dev_reset" style="display:none;" onclick="resetDeviceToDefault()">Use Default</button>
+        <button type="button" class="conn-act danger" id="btn_dev_del" style="display:none;" onclick="removeSelectedDevice()">Remove</button>
         <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:#cbd5e1;font-size:12px;">
-          <input type="checkbox" id="ed_wave_bg" onchange="CFG.wave_bg=this.checked; if(!this.checked) clearEditorWave();"> Bg Wave
+          <input type="checkbox" id="ed_wave_bg" onchange="LAY.wave_bg=this.checked; if(!this.checked) clearEditorWave();"> Bg Wave
         </label>
         <span id="dev_scale_lbl" style="margin-left:auto;color:#64748b;"></span>
         <button class="primary sm" id="btn_add_tile" onclick="addTile()">+ Add Tile</button>
-      </div>
-      <div class="conn-bar" id="conn_bar">
-        <span>Connected:</span>
-        <span id="conn_list" style="color:#64748b;">No devices connected</span>
       </div>
       <div class="tablet-stage" id="tablet_stage">
         <div class="row-flex-gutter" id="row_flex_gutter">
@@ -616,6 +587,8 @@ async function init() {
     if (typeof CFG.screensaver.idle_dim !== "boolean") CFG.screensaver.idle_dim = true;
     if (typeof CFG.screensaver.offline_sleep_min !== "number") CFG.screensaver.offline_sleep_min = 10;
   }
+  if (!CFG.devices || typeof CFG.devices !== "object") CFG.devices = {};
+  LAY = CFG;
   APPS = aData.apps || [];
   document.getElementById("tablet_url").textContent = `http://${cData.lan_ip}:${cData.port}`;
   const verPill = document.getElementById("ed_ver_pill");
@@ -623,29 +596,18 @@ async function init() {
   document.getElementById("net_ips").value = (CFG.allowed_ips || []).join(", ");
   document.getElementById("net_lan").checked = !!CFG.allow_lan;
   document.getElementById("net_autoupdate").checked = (CFG.auto_update !== false);
-  document.getElementById("ed_wave_bg").checked = (CFG.wave_bg !== false);
-  document.getElementById("dev_w").value = devW;
-  document.getElementById("dev_h").value = devH;
-  const presetEl = document.getElementById("dev_preset");
-  const opts = Array.from(presetEl.options);
-  if (devPreset && opts.some(o => o.value === devPreset)) {
-    presetEl.value = devPreset;
-  } else {
-    const suffix = "|" + Math.max(devW, devH) + "x" + Math.min(devW, devH);
-    const hit = opts.find(o => o.value.endsWith(suffix));
-    presetEl.value = hit ? hit.value : "custom";
-    devPreset = presetEl.value;
-  }
+  document.getElementById("ed_wave_bg").checked = (LAY.wave_bg !== false);
   renderAll();
   pollLivePreview();
-  pollConnectedDevices();
+  await pollConnectedDevices(true);
+  setInterval(pollConnectedDevices, 2000);
   pollAudioPreview();
   drawEditorWave();
   setInterval(applyLivePreview, 1000);
 }
 
 function curTab() {
-  return CFG.tabs[activeTabIdx] || CFG.tabs[0];
+  return LAY.tabs[activeTabIdx] || LAY.tabs[0];
 }
 
 function renderAll() {
@@ -666,7 +628,7 @@ function renderTabs() {
   svPill.onclick = () => { editingScreensaver = true; editingMedia = false; selectedTileIdx = -1; renderAll(); };
   strip.appendChild(svPill);
 
-  CFG.tabs.forEach((t, idx) => {
+  LAY.tabs.forEach((t, idx) => {
     const p = document.createElement("div");
     const lockedCls = (idx === 0) ? " tab-home" : "";
     p.className = "tab-pill" + lockedCls + (!editingScreensaver && !editingMedia && idx === activeTabIdx ? " active" : "");
@@ -681,11 +643,11 @@ function renderTabs() {
       delX.onclick = (e) => {
         e.stopPropagation();
         if (!confirm(`Delete tab "${t.name}"? All tiles in this tab will be removed.`)) return;
-        CFG.tabs.splice(idx, 1);
+        LAY.tabs.splice(idx, 1);
         if (idx < activeTabIdx) {
           activeTabIdx--;
         } else if (idx === activeTabIdx) {
-          activeTabIdx = Math.min(activeTabIdx, CFG.tabs.length - 1);
+          activeTabIdx = Math.min(activeTabIdx, LAY.tabs.length - 1);
           selectedTileIdx = -1;
         }
         renderAll();
@@ -709,7 +671,7 @@ function renderTabs() {
   add.onclick = () => {
     const name = prompt("New tab name:", "Custom");
     if (!name || !name.trim()) return;
-    CFG.tabs.push({
+    LAY.tabs.push({
       id: "tab_" + Date.now(),
       name: name.trim(),
       kind: "deck",
@@ -726,7 +688,7 @@ function renderTabs() {
     });
     editingScreensaver = false;
     editingMedia = false;
-    activeTabIdx = CFG.tabs.length - 1;
+    activeTabIdx = LAY.tabs.length - 1;
     selectedTileIdx = -1;
     renderAll();
   };
@@ -748,9 +710,9 @@ function renderTabs() {
     ml.textContent = "◀";
     ml.onclick = () => {
       if (activeTabIdx <= 1) return;
-      const tmp = CFG.tabs[activeTabIdx - 1];
-      CFG.tabs[activeTabIdx - 1] = CFG.tabs[activeTabIdx];
-      CFG.tabs[activeTabIdx] = tmp;
+      const tmp = LAY.tabs[activeTabIdx - 1];
+      LAY.tabs[activeTabIdx - 1] = LAY.tabs[activeTabIdx];
+      LAY.tabs[activeTabIdx] = tmp;
       activeTabIdx--;
       renderTabs();
       renderGrid();
@@ -761,10 +723,10 @@ function renderTabs() {
     mr.className = "sm";
     mr.textContent = "▶";
     mr.onclick = () => {
-      if (activeTabIdx >= CFG.tabs.length - 1) return;
-      const tmp = CFG.tabs[activeTabIdx + 1];
-      CFG.tabs[activeTabIdx + 1] = CFG.tabs[activeTabIdx];
-      CFG.tabs[activeTabIdx] = tmp;
+      if (activeTabIdx >= LAY.tabs.length - 1) return;
+      const tmp = LAY.tabs[activeTabIdx + 1];
+      LAY.tabs[activeTabIdx + 1] = LAY.tabs[activeTabIdx];
+      LAY.tabs[activeTabIdx] = tmp;
       activeTabIdx++;
       renderTabs();
       renderGrid();
@@ -780,26 +742,26 @@ function renderTabOpts() {
     return;
   }
   if (editingScreensaver) {
-    const sv = CFG.screensaver;
+    const sv = LAY.screensaver;
     box.innerHTML = `
       <div class="orient-seg" role="group" aria-label="Clock Style">
         <div class="orient-thumb" style="${sv.style === "analog" ? "transform:translateX(100%);" : ""}"></div>
-        <div class="orient-opt ${sv.style !== "analog" ? "active" : ""}" onclick="CFG.screensaver.style='digital'; renderTabOpts(); renderGrid();">Digital</div>
-        <div class="orient-opt ${sv.style === "analog" ? "active" : ""}" onclick="CFG.screensaver.style='analog'; renderTabOpts(); renderGrid();">Analog</div>
+        <div class="orient-opt ${sv.style !== "analog" ? "active" : ""}" onclick="LAY.screensaver.style='digital'; renderTabOpts(); renderGrid();">Digital</div>
+        <div class="orient-opt ${sv.style === "analog" ? "active" : ""}" onclick="LAY.screensaver.style='analog'; renderTabOpts(); renderGrid();">Analog</div>
       </div>
-      <label><input type="checkbox" ${sv.hour24 ? "checked" : ""} onchange="CFG.screensaver.hour24=this.checked; applyLivePreview();"> 24-Hour</label>
-      <label><input type="checkbox" ${sv.show_seconds ? "checked" : ""} onchange="CFG.screensaver.show_seconds=this.checked; applyLivePreview();"> Show Seconds</label>
-      <label><input type="checkbox" ${sv.show_widgets ? "checked" : ""} onchange="CFG.screensaver.show_widgets=this.checked; renderGrid();"> Weather &amp; Temps</label>
-      <label><input type="checkbox" ${sv.show_player ? "checked" : ""} onchange="CFG.screensaver.show_player=this.checked; renderGrid();"> Mini Player</label>
-      <label><input type="checkbox" ${sv.show_clock_tab ? "checked" : ""} onchange="CFG.screensaver.show_clock_tab=this.checked; renderGrid();"> Clock Tab on Tablet</label>
+      <label><input type="checkbox" ${sv.hour24 ? "checked" : ""} onchange="LAY.screensaver.hour24=this.checked; applyLivePreview();"> 24-Hour</label>
+      <label><input type="checkbox" ${sv.show_seconds ? "checked" : ""} onchange="LAY.screensaver.show_seconds=this.checked; applyLivePreview();"> Show Seconds</label>
+      <label><input type="checkbox" ${sv.show_widgets ? "checked" : ""} onchange="LAY.screensaver.show_widgets=this.checked; renderGrid();"> Weather &amp; Temps</label>
+      <label><input type="checkbox" ${sv.show_player ? "checked" : ""} onchange="LAY.screensaver.show_player=this.checked; renderGrid();"> Mini Player</label>
+      <label><input type="checkbox" ${sv.show_clock_tab ? "checked" : ""} onchange="LAY.screensaver.show_clock_tab=this.checked; renderGrid();"> Clock Tab on Tablet</label>
       <label>Idle Saver:
-        <select style="width:auto;" onchange="CFG.screensaver.idle_timeout=parseInt(this.value)||0;">
+        <select style="width:auto;" onchange="LAY.screensaver.idle_timeout=parseInt(this.value)||0;">
           ${[0,1,2,5,10,15,30].map(m => `<option value="${m}" ${(sv.idle_timeout ?? 5)===m ? "selected" : ""}>${m===0 ? "Off" : m+"m"}</option>`).join("")}
         </select>
       </label>
-      <label><input type="checkbox" ${sv.idle_dim !== false ? "checked" : ""} onchange="CFG.screensaver.idle_dim=this.checked;"> Dim on Idle</label>
+      <label><input type="checkbox" ${sv.idle_dim !== false ? "checked" : ""} onchange="LAY.screensaver.idle_dim=this.checked;"> Dim on Idle</label>
       <label>Offline Sleep:
-        <select style="width:auto;" onchange="CFG.screensaver.offline_sleep_min=parseInt(this.value)||0;">
+        <select style="width:auto;" onchange="LAY.screensaver.offline_sleep_min=parseInt(this.value)||0;">
           ${[0,5,10,15,30].map(m => `<option value="${m}" ${(sv.offline_sleep_min ?? 10)===m ? "selected" : ""}>${m===0 ? "Off" : m+"m"}</option>`).join("")}
         </select>
       </label>
@@ -815,10 +777,10 @@ function renderTabOpts() {
       <input type="number" min="0" max="6" value="${t.rows || 0}" onchange="curTab().rows=Math.max(0,Math.min(6,parseInt(this.value)||0)); renderGrid();">
     </label>
     <label>Spacing(px):
-      <input type="number" min="2" max="24" value="${CFG.spacing ?? 8}" onchange="CFG.spacing=Math.max(2,Math.min(24,parseInt(this.value)||8)); renderGrid();">
+      <input type="number" min="2" max="24" value="${LAY.spacing ?? 8}" onchange="LAY.spacing=Math.max(2,Math.min(24,parseInt(this.value)||8)); renderGrid();">
     </label>
     <label>Radius(px):
-      <input type="number" min="4" max="28" value="${CFG.radius ?? 16}" onchange="CFG.radius=Math.max(4,Math.min(28,parseInt(this.value)||16)); renderGrid();">
+      <input type="number" min="4" max="28" value="${LAY.radius ?? 16}" onchange="LAY.radius=Math.max(4,Math.min(28,parseInt(this.value)||16)); renderGrid();">
     </label>
     <label><input type="checkbox" ${t.show_stats ? "checked" : ""} onchange="curTab().show_stats=this.checked; renderGrid();"> Top Temps</label>
     <label><input type="checkbox" ${t.show_now_playing ? "checked" : ""} onchange="curTab().show_now_playing=this.checked; renderGrid();"> Now Playing</label>
@@ -828,112 +790,143 @@ function renderTabOpts() {
 
 let devW = 1024;
 let devH = 600;
-let devPreset = "playbook|1024x600";
-let followedDeviceId = "";
+let LAY = null;
+let activeDeviceId = "";
 let lastConnectedDevices = [];
-try {
-  const savedDev = JSON.parse(localStorage.getItem("deck_ed_dev") || "null");
-  if (savedDev && savedDev.w && savedDev.h) {
-    devW = savedDev.w;
-    devH = savedDev.h;
-    if (savedDev.preset) devPreset = savedDev.preset;
-  }
-} catch (e) {}
 
-function followDevice(devId) {
-  const dev = lastConnectedDevices.find(d => d.id === devId);
-  if (!dev) return;
-  followedDeviceId = dev.id;
-  devW = Math.max(320, Math.min(2560, parseInt(dev.w, 10) || 1024));
-  devH = Math.max(320, Math.min(2560, parseInt(dev.h, 10) || 600));
-  devPreset = "custom";
-  document.getElementById("dev_preset").value = "custom";
-  document.getElementById("dev_w").value = devW;
-  document.getElementById("dev_h").value = devH;
+function cloneLayout(src) {
+  return JSON.parse(JSON.stringify({
+    spacing: src.spacing ?? 8,
+    radius: src.radius ?? 16,
+    wave_bg: src.wave_bg !== false,
+    screensaver: src.screensaver || { style: "digital", hour24: true, show_seconds: false, show_widgets: true, show_player: true, show_clock_tab: true, idle_timeout: 5, idle_dim: true, offline_sleep_min: 10 },
+    tabs: src.tabs || []
+  }));
+}
+
+function selectDevice(devId) {
+  activeDeviceId = devId || "";
+  if (!activeDeviceId) {
+    LAY = CFG;
+    const first = lastConnectedDevices[0];
+    if (first && first.w && first.h) {
+      devW = Math.max(320, Math.min(2560, parseInt(first.w, 10) || 1024));
+      devH = Math.max(320, Math.min(2560, parseInt(first.h, 10) || 600));
+    } else {
+      devW = 1024; devH = 600;
+    }
+  } else {
+    if (!CFG.devices) CFG.devices = {};
+    const live = lastConnectedDevices.find(d => d.id === activeDeviceId);
+    let dev = CFG.devices[activeDeviceId];
+    if (!dev && live) {
+      dev = { id: live.id, name: live.name, w: live.w, h: live.h, ip: live.ip, app: live.app, custom: false, layout: null };
+      CFG.devices[activeDeviceId] = dev;
+    }
+    if (!dev) { selectDevice(""); return; }
+    if (!dev.custom || !dev.layout) {
+      dev.layout = cloneLayout(CFG);
+      dev.custom = true;
+    }
+    LAY = dev.layout;
+    devW = Math.max(320, Math.min(2560, parseInt((live && live.w) || dev.w, 10) || 1024));
+    devH = Math.max(320, Math.min(2560, parseInt((live && live.h) || dev.h, 10) || 600));
+  }
+  if (activeTabIdx >= (LAY.tabs || []).length) activeTabIdx = 0;
+  selectedTileIdx = -1;
+  document.getElementById("ed_wave_bg").checked = (LAY.wave_bg !== false);
   renderConnectedDevices();
-  fitTabletPreview();
+  renderAll();
+}
+
+function renameSelectedDevice() {
+  if (!activeDeviceId || !CFG.devices || !CFG.devices[activeDeviceId]) return;
+  const dev = CFG.devices[activeDeviceId];
+  const nm = prompt("Device name:", dev.name || "Device");
+  if (nm && nm.trim()) {
+    dev.name = nm.trim().slice(0, 40);
+    const live = lastConnectedDevices.find(d => d.id === activeDeviceId);
+    if (live) live.name = dev.name;
+    renderConnectedDevices();
+  }
+}
+
+function resetDeviceToDefault() {
+  if (!activeDeviceId || !CFG.devices || !CFG.devices[activeDeviceId]) return;
+  if (!confirm("Reset this device to inherit the Default layout?")) return;
+  CFG.devices[activeDeviceId].custom = false;
+  CFG.devices[activeDeviceId].layout = null;
+  selectDevice("");
+}
+
+async function removeSelectedDevice() {
+  if (!activeDeviceId) return;
+  if (!confirm("Remove this saved device profile?")) return;
+  await fetch("/api/devices/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id: activeDeviceId})
+  });
+  if (CFG.devices) delete CFG.devices[activeDeviceId];
+  lastConnectedDevices = lastConnectedDevices.filter(d => d.id !== activeDeviceId);
+  selectDevice("");
 }
 
 function renderConnectedDevices() {
   const box = document.getElementById("conn_list");
   if (!box) return;
-  if (!lastConnectedDevices.length) {
-    box.innerHTML = `<span style="color:#64748b;">No devices connected</span>`;
-    return;
-  }
-  box.innerHTML = lastConnectedDevices.map(d => {
-    const act = (d.id === followedDeviceId) ? " active" : "";
-    const orient = d.h > d.w ? "Port" : "Land";
-    return `<button type="button" class="conn-chip${act}" onclick="followDevice('${d.id.replace(/'/g, "\\'")}')" title="${d.ip} • Tab: ${d.tab || 'home'}"><span class="conn-dot"></span>${d.name} (${d.w}&times;${d.h} ${orient})</button>`;
-  }).join("");
+  const defAct = (!activeDeviceId) ? " active" : "";
+  let html = `<button type="button" class="conn-chip${defAct}" onclick="selectDevice('')">Default</button>`;
+  lastConnectedDevices.forEach(d => {
+    const act = (d.id === activeDeviceId) ? " active" : "";
+    const dotCls = d.online ? "conn-dot" : "conn-dot off";
+    const savedDev = CFG && CFG.devices && CFG.devices[d.id];
+    const isCust = (savedDev ? savedDev.custom : d.custom);
+    const dispName = (savedDev && savedDev.name) ? savedDev.name : d.name;
+    const badge = isCust ? " *" : "";
+    html += `<button type="button" class="conn-chip${act}" onclick="selectDevice('${d.id.replace(/'/g, "\\'")}')" title="${d.ip} • ${d.online ? 'Online' : 'Offline'}${isCust ? ' • Custom layout' : ' • Using Default'}"><span class="${dotCls}"></span>${dispName}${badge} (${d.w}&times;${d.h})</button>`;
+  });
+  box.innerHTML = html;
+  const hasSel = !!activeDeviceId;
+  const selDev = hasSel && CFG && CFG.devices && CFG.devices[activeDeviceId];
+  document.getElementById("btn_dev_rename").style.display = hasSel ? "inline-block" : "none";
+  document.getElementById("btn_dev_reset").style.display = (selDev && selDev.custom) ? "inline-block" : "none";
+  const liveSel = hasSel && lastConnectedDevices.find(d => d.id === activeDeviceId);
+  document.getElementById("btn_dev_del").style.display = (hasSel && (!liveSel || !liveSel.online)) ? "inline-block" : "none";
 }
 
-async function pollConnectedDevices() {
+async function pollConnectedDevices(initial) {
   try {
     const r = await fetch("/api/devices?t=" + Date.now());
     if (r.ok) {
       const d = await r.json();
       lastConnectedDevices = d.devices || [];
-      if (followedDeviceId) {
-        const hit = lastConnectedDevices.find(x => x.id === followedDeviceId);
+      if (!CFG.devices) CFG.devices = {};
+      lastConnectedDevices.forEach(dv => {
+        if (!CFG.devices[dv.id]) {
+          CFG.devices[dv.id] = { id: dv.id, name: dv.name, w: dv.w, h: dv.h, ip: dv.ip, app: dv.app, custom: false, layout: null };
+        } else {
+          CFG.devices[dv.id].w = dv.w;
+          CFG.devices[dv.id].h = dv.h;
+          CFG.devices[dv.id].ip = dv.ip;
+          CFG.devices[dv.id].app = dv.app;
+        }
+      });
+      if (initial && !activeDeviceId && lastConnectedDevices.length) {
+        devW = Math.max(320, Math.min(2560, parseInt(lastConnectedDevices[0].w, 10) || 1024));
+        devH = Math.max(320, Math.min(2560, parseInt(lastConnectedDevices[0].h, 10) || 600));
+        fitTabletPreview();
+      } else if (activeDeviceId) {
+        const hit = lastConnectedDevices.find(x => x.id === activeDeviceId);
         if (hit && (hit.w !== devW || hit.h !== devH)) {
           devW = Math.max(320, Math.min(2560, parseInt(hit.w, 10) || devW));
           devH = Math.max(320, Math.min(2560, parseInt(hit.h, 10) || devH));
-          document.getElementById("dev_w").value = devW;
-          document.getElementById("dev_h").value = devH;
           fitTabletPreview();
         }
       }
       renderConnectedDevices();
     }
   } catch (e) {}
-  setTimeout(pollConnectedDevices, 2000);
-}
-
-function applyDevicePreset(val) {
-  if (val !== "custom") {
-    followedDeviceId = "";
-    renderConnectedDevices();
-    const isPort = devH > devW;
-    const sizePart = val.indexOf("|") !== -1 ? val.split("|")[1] : val;
-    const parts = sizePart.split("x");
-    const longSide = parseInt(parts[0], 10) || 1024;
-    const shortSide = parseInt(parts[1], 10) || 600;
-    devW = isPort ? shortSide : longSide;
-    devH = isPort ? longSide : shortSide;
-    devPreset = val;
-    document.getElementById("dev_w").value = devW;
-    document.getElementById("dev_h").value = devH;
-    try { localStorage.setItem("deck_ed_dev", JSON.stringify({w: devW, h: devH, preset: devPreset})); } catch (e) {}
-    fitTabletPreview();
-  }
-}
-
-function applyCustomSize() {
-  followedDeviceId = "";
-  renderConnectedDevices();
-  devW = Math.max(320, Math.min(2560, parseInt(document.getElementById("dev_w").value, 10) || 1024));
-  devH = Math.max(320, Math.min(2560, parseInt(document.getElementById("dev_h").value, 10) || 600));
-  devPreset = "custom";
-  document.getElementById("dev_preset").value = "custom";
-  try { localStorage.setItem("deck_ed_dev", JSON.stringify({w: devW, h: devH, preset: devPreset})); } catch (e) {}
-  fitTabletPreview();
-}
-
-function setOrientation(mode) {
-  followedDeviceId = "";
-  renderConnectedDevices();
-  const wantPortrait = (mode === "portrait");
-  const isPortrait = devH > devW;
-  if (wantPortrait !== isPortrait) {
-    const tmp = devW;
-    devW = devH;
-    devH = tmp;
-    document.getElementById("dev_w").value = devW;
-    document.getElementById("dev_h").value = devH;
-    try { localStorage.setItem("deck_ed_dev", JSON.stringify({w: devW, h: devH, preset: devPreset})); } catch (e) {}
-    fitTabletPreview();
-  }
 }
 
 function fitTabletPreview() {
@@ -967,16 +960,9 @@ function fitTabletPreview() {
     gutter.style.height = Math.round(bh * sc) + "px";
     gutter.style.paddingTop = Math.round(23 * sc) + "px";
     col.style.height = Math.round((devH - 12) * 0.89 * sc) + "px";
-    col.style.gap = Math.max(2, Math.round((CFG.spacing ?? 8) * sc)) + "px";
+    col.style.gap = Math.max(2, Math.round((LAY.spacing ?? 8) * sc)) + "px";
   }
   document.getElementById("dev_scale_lbl").textContent = `${devW}×${devH} (${Math.round(sc * 100)}%)`;
-  const isPort = devH > devW;
-  const seg = document.getElementById("dev_orient_seg");
-  const oLand = document.getElementById("opt_land");
-  const oPort = document.getElementById("opt_port");
-  if (seg) seg.classList.toggle("portrait", isPort);
-  if (oLand) oLand.classList.toggle("active", !isPort);
-  if (oPort) oPort.classList.toggle("active", isPort);
 }
 
 window.addEventListener("resize", fitTabletPreview);
@@ -1061,8 +1047,8 @@ function renderGrid() {
     addBtn.style.visibility = hideAdd ? "hidden" : "visible";
     addBtn.disabled = hideAdd;
   }
-  const sp = CFG.spacing ?? 8;
-  const rad = CFG.radius ?? 16;
+  const sp = LAY.spacing ?? 8;
+  const rad = LAY.radius ?? 16;
 
   main.style.gap = `${sp}px`;
   banners.style.gap = `${sp}px`;
@@ -1070,14 +1056,14 @@ function renderGrid() {
   grid.innerHTML = "";
   nav.innerHTML = "";
 
-  if (CFG.screensaver && CFG.screensaver.show_clock_tab) {
+  if (LAY.screensaver && LAY.screensaver.show_clock_tab) {
     const cBtn = document.createElement("div");
     cBtn.className = "tablet-tab" + (editingScreensaver ? " active" : "");
     cBtn.textContent = "Clock";
     cBtn.onclick = () => { editingScreensaver = true; editingMedia = false; selectedTileIdx = -1; renderAll(); };
     nav.appendChild(cBtn);
   }
-  CFG.tabs.forEach((tb, idx) => {
+  LAY.tabs.forEach((tb, idx) => {
     const tabBtn = document.createElement("div");
     tabBtn.className = "tablet-tab" + (!editingScreensaver && !editingMedia && idx === activeTabIdx ? " active" : "");
     tabBtn.textContent = tb.name;
@@ -1104,7 +1090,7 @@ function renderGrid() {
   }
 
   if (editingScreensaver) {
-    const sv = CFG.screensaver;
+    const sv = LAY.screensaver;
     if (gutter) gutter.style.display = "none";
     banners.style.display = "flex";
     banners.style.flex = "1";
@@ -1304,7 +1290,7 @@ function tempColor(base, valStr) {
 
 function applyLivePreview() {
   const now = new Date();
-  const sv = (CFG && CFG.screensaver) || { style: "digital", hour24: true, show_seconds: false };
+  const sv = (LAY && LAY.screensaver) || { style: "digital", hour24: true, show_seconds: false };
   const h = now.getHours();
   const mins = now.getMinutes();
   const sec = now.getSeconds();
@@ -1454,7 +1440,7 @@ function applyLivePreview() {
 
     const mhList = document.getElementById("ed_mh_list");
     if (mhList) {
-      const rad = CFG.radius ?? 16;
+      const rad = LAY.radius ?? 16;
       const list = m.all_sessions || [];
       if (!list.length) {
         mhList.innerHTML = `<div class="banner-nowplay" style="flex:1;border-radius:${rad}px;align-items:center;justify-content:center;color:#94a3b8;font-weight:700;">No active media players on PC</div>`;
@@ -1571,7 +1557,7 @@ function clearEditorWave() {
 
 function drawEditorWave() {
   const cv = document.getElementById("ed_wave_cv");
-  const waveOn = !CFG || CFG.wave_bg !== false;
+  const waveOn = !LAY || LAY.wave_bg !== false;
   const isPlay = waveOn && !!(LIVE && LIVE.media && LIVE.media.playing);
   const accent = (LIVE && LIVE.media && LIVE.media.accent) || "#6366f1";
   if (!waveOn) {
@@ -1616,7 +1602,7 @@ function drawEditorWave() {
 
 async function pollAudioPreview() {
   try {
-    const waveOn = !CFG || CFG.wave_bg !== false;
+    const waveOn = !LAY || LAY.wave_bg !== false;
     const isPlay = waveOn && !!(LIVE && LIVE.media && LIVE.media.playing);
     if (isPlay && !document.hidden) {
       const res = await fetch("/audio?t=" + Date.now());
@@ -1769,7 +1755,7 @@ function renderInspector() {
       <div class="field">
         <label>Target Tab to Launch</label>
         <select onchange="curTile().tab_id=this.value;">
-          ${CFG.tabs.filter(x => x.kind !== "clock").map(x => `<option value="${x.id}" ${(tile.tab_id||"")===x.id?"selected":""}>${x.name}</option>`).join("")}
+          ${LAY.tabs.filter(x => x.kind !== "clock").map(x => `<option value="${x.id}" ${(tile.tab_id||"")===x.id?"selected":""}>${x.name}</option>`).join("")}
         </select>
       </div>
     `;
@@ -1789,7 +1775,7 @@ function changeTileType(t) {
   if (t === "key" && !tile.cmd) tile.cmd = "play_pause";
   if (t === "system" && !tile.cmd) tile.cmd = "lock";
   if (t === "hotkey" && !tile.cmd && !tile.keys) tile.cmd = "snip";
-  if (t === "scene" && !tile.tab_id) tile.tab_id = CFG.tabs[0].id;
+  if (t === "scene" && !tile.tab_id) tile.tab_id = LAY.tabs[0].id;
   if (t === "pomo") tile.label = tile.label || "Pomodoro";
   if (t === "pomo_reset") tile.label = tile.label || "Reset Timer";
   renderGrid();
@@ -1891,6 +1877,13 @@ async function saveConfig() {
   const d = await res.json();
   if (d.ok) {
     CFG = d.config;
+    if (activeDeviceId && CFG.devices && CFG.devices[activeDeviceId] && CFG.devices[activeDeviceId].custom && CFG.devices[activeDeviceId].layout) {
+      LAY = CFG.devices[activeDeviceId].layout;
+    } else {
+      activeDeviceId = "";
+      LAY = CFG;
+    }
+    renderConnectedDevices();
     renderAll();
     toast("Saved & Synced to Tablet!");
   } else {
@@ -1904,12 +1897,15 @@ async function resetConfig() {
   const d = await res.json();
   if (d.ok) {
     CFG = d.config;
+    activeDeviceId = "";
+    LAY = CFG;
     activeTabIdx = 0;
     selectedTileIdx = -1;
     document.getElementById("net_ips").value = (CFG.allowed_ips || []).join(", ");
     document.getElementById("net_lan").checked = !!CFG.allow_lan;
     document.getElementById("net_autoupdate").checked = (CFG.auto_update !== false);
-    document.getElementById("ed_wave_bg").checked = (CFG.wave_bg !== false);
+    document.getElementById("ed_wave_bg").checked = (LAY.wave_bg !== false);
+    renderConnectedDevices();
     renderAll();
     toast("Reset to Default!");
   }

@@ -522,6 +522,7 @@ def default_config():
         "allowed_ips": ["127.0.0.1"],
         "allow_lan": True,
         "auto_update": True,
+        "devices": {},
         "spacing": 8,
         "radius": 16,
         "wave_bg": True,
@@ -642,25 +643,25 @@ def _save_config_locked():
     os.replace(tmp, CONFIG_FILE)
 
 
-def _sanitize_config(raw):
-    d = default_config()
+def _sanitize_layout_fields(raw, fallback):
+    out = {
+        "spacing": fallback.get("spacing", 8),
+        "radius": fallback.get("radius", 16),
+        "wave_bg": bool(fallback.get("wave_bg", True)),
+        "screensaver": dict(fallback.get("screensaver") or default_config()["screensaver"]),
+        "tabs": [dict(x) for x in (fallback.get("tabs") or [])],
+    }
     if not isinstance(raw, dict):
-        return d
-    ips = [str(x).strip() for x in (raw.get("allowed_ips") or []) if str(x).strip()]
-    if "127.0.0.1" not in ips:
-        ips.insert(0, "127.0.0.1")
-    d["allowed_ips"] = ips
-    d["allow_lan"] = bool(raw.get("allow_lan", True))
-    d["auto_update"] = bool(raw.get("auto_update", True))
+        return out
     try:
-        d["spacing"] = max(2, min(24, int(raw.get("spacing", 8))))
+        out["spacing"] = max(2, min(24, int(raw.get("spacing", out["spacing"]))))
     except Exception:
-        d["spacing"] = 8
+        pass
     try:
-        d["radius"] = max(4, min(28, int(raw.get("radius", 16))))
+        out["radius"] = max(4, min(28, int(raw.get("radius", out["radius"]))))
     except Exception:
-        d["radius"] = 16
-    d["wave_bg"] = bool(raw.get("wave_bg", True))
+        pass
+    out["wave_bg"] = bool(raw.get("wave_bg", out["wave_bg"]))
 
     raw_sv = raw.get("screensaver")
     if isinstance(raw_sv, dict):
@@ -672,7 +673,7 @@ def _sanitize_config(raw):
             off_s = max(0, min(60, int(raw_sv.get("offline_sleep_min", 10))))
         except Exception:
             off_s = 10
-        d["screensaver"] = {
+        out["screensaver"] = {
             "style": "analog" if raw_sv.get("style") == "analog" else "digital",
             "hour24": bool(raw_sv.get("hour24", True)),
             "show_seconds": bool(raw_sv.get("show_seconds", False)),
@@ -760,8 +761,55 @@ def _sanitize_config(raw):
         if home_idx > 0:
             tabs.insert(0, tabs.pop(home_idx))
         elif home_idx == -1:
-            tabs.insert(0, d["tabs"][0])
-        d["tabs"] = tabs
+            tabs.insert(0, out["tabs"][0])
+        out["tabs"] = tabs
+    return out
+
+
+def _sanitize_config(raw):
+    d = default_config()
+    if not isinstance(raw, dict):
+        return d
+    ips = [str(x).strip() for x in (raw.get("allowed_ips") or []) if str(x).strip()]
+    if "127.0.0.1" not in ips:
+        ips.insert(0, "127.0.0.1")
+    d["allowed_ips"] = ips
+    d["allow_lan"] = bool(raw.get("allow_lan", True))
+    d["auto_update"] = bool(raw.get("auto_update", True))
+
+    lay = _sanitize_layout_fields(raw, d)
+    for k in ("spacing", "radius", "wave_bg", "screensaver", "tabs"):
+        d[k] = lay[k]
+
+    devs = {}
+    raw_devs = raw.get("devices")
+    if isinstance(raw_devs, dict):
+        for cid, dv in raw_devs.items():
+            if not isinstance(dv, dict):
+                continue
+            k_id = str(cid or dv.get("id") or "").strip()[:64]
+            if not k_id:
+                continue
+            try:
+                dw = max(240, min(3840, int(dv.get("w", 1024))))
+            except Exception:
+                dw = 1024
+            try:
+                dh = max(240, min(3840, int(dv.get("h", 600))))
+            except Exception:
+                dh = 600
+            is_cust = bool(dv.get("custom", False)) and isinstance(dv.get("layout"), dict)
+            devs[k_id] = {
+                "id": k_id,
+                "name": str(dv.get("name") or "Device").strip()[:40] or "Device",
+                "w": dw,
+                "h": dh,
+                "ip": str(dv.get("ip") or "")[:48],
+                "app": bool(dv.get("app", False)),
+                "custom": is_cust,
+                "layout": _sanitize_layout_fields(dv.get("layout"), d) if is_cust else None,
+            }
+    d["devices"] = devs
     return d
 
 
@@ -1310,6 +1358,12 @@ def _find_tile_locked(tile_id):
         for tile in tab.get("tiles", []):
             if tile.get("id") == tile_id:
                 return tab, tile
+    for dev in (CONFIG.get("devices") or {}).values():
+        if isinstance(dev, dict) and dev.get("custom") and isinstance(dev.get("layout"), dict):
+            for tab in dev["layout"].get("tabs", []):
+                for tile in tab.get("tiles", []):
+                    if tile.get("id") == tile_id:
+                        return tab, tile
     return None, None
 
 
@@ -1347,6 +1401,15 @@ def run_tile(tile_id):
                 if tab.get("id") == target_tab_id:
                     apps = [dict(x) for x in tab.get("tiles", []) if x.get("type") == "app"]
                     break
+            if not apps:
+                for dev in (CONFIG.get("devices") or {}).values():
+                    if isinstance(dev, dict) and dev.get("custom") and isinstance(dev.get("layout"), dict):
+                        for tab in dev["layout"].get("tabs", []):
+                            if tab.get("id") == target_tab_id:
+                                apps = [dict(x) for x in tab.get("tiles", []) if x.get("type") == "app"]
+                                break
+                        if apps:
+                            break
         missing = []
         for a in apps:
             ok, _err = _launch_target(a.get("label", "App"), a.get("target", ""), a.get("args", ""), a.get("proc", ""))
@@ -3635,6 +3698,16 @@ var lastPlaying = false;
 var lastAccent = "#6366f1";
 var audioBusy = false;
 var currentTab = "home";
+var clientId = "";
+try {
+  clientId = localStorage.getItem("deck_cid") || "";
+  if (!clientId) {
+    clientId = "d" + Math.floor(Math.random() * 100000000);
+    localStorage.setItem("deck_cid", clientId);
+  }
+} catch (e) {
+  clientId = "d" + Math.floor(Math.random() * 100000000);
+}
 var tabBeforeOffline = "home";
 var failCount = 0;
 var isOffline = false;
@@ -4310,7 +4383,7 @@ function fetchLayout() {
       } catch (e) {}
     }
   };
-  x.open("GET", "/layout?t=" + new Date().getTime(), true);
+  x.open("GET", "/layout?t=" + new Date().getTime() + "&cid=" + encodeURIComponent(clientId), true);
   x.send();
 }
 
@@ -5450,17 +5523,6 @@ function enterOffline() {
   applyPlayIcons(false);
 }
 
-var clientId = "";
-try {
-  clientId = localStorage.getItem("deck_cid") || "";
-  if (!clientId) {
-    clientId = "d" + Math.floor(Math.random() * 100000000);
-    localStorage.setItem("deck_cid", clientId);
-  }
-} catch (e) {
-  clientId = "d" + Math.floor(Math.random() * 100000000);
-}
-
 function updateStatus() {
   if (statusBusy) return;
   statusBusy = true;
@@ -5792,13 +5854,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return None
 
-    def _public_layout_locked(self):
+    def _public_layout_locked(self, cid=""):
+        src = CONFIG
+        if cid:
+            dev = (CONFIG.get("devices") or {}).get(cid)
+            if isinstance(dev, dict) and dev.get("custom") and isinstance(dev.get("layout"), dict):
+                src = dev["layout"]
         return {
-            "spacing": CONFIG.get("spacing", 8),
-            "radius": CONFIG.get("radius", 16),
-            "wave_bg": bool(CONFIG.get("wave_bg", True)),
-            "screensaver": CONFIG.get("screensaver", default_config()["screensaver"]),
-            "tabs": CONFIG.get("tabs", []),
+            "spacing": src.get("spacing", 8),
+            "radius": src.get("radius", 16),
+            "wave_bg": bool(src.get("wave_bg", True)),
+            "screensaver": src.get("screensaver", default_config()["screensaver"]),
+            "tabs": src.get("tabs", []),
             "pc_info": {
                 "host": PC_HOST,
                 "ip": _get_lan_ip(),
@@ -5841,8 +5908,14 @@ class Handler(BaseHTTPRequestHandler):
             res = updater.check_for_update()
             self._send_bytes(200, "application/json", json.dumps(res).encode("utf-8"))
         elif self.path.startswith("/layout"):
+            cid = ""
+            try:
+                qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                cid = (qs.get("cid") or [""])[0][:64]
+            except Exception:
+                cid = ""
             with CONFIG_LOCK:
-                layout = self._public_layout_locked()
+                layout = self._public_layout_locked(cid)
             self._send_bytes(200, "application/json", json.dumps(layout).encode("utf-8"))
         elif self.path.startswith("/download/startdeck.apk"):
             apk = _apk_path()
@@ -5864,9 +5937,43 @@ class Handler(BaseHTTPRequestHandler):
                 return
             now_ts = time.time()
             with DEVICES_LOCK:
-                devs = [dict(v) for v in CONNECTED_DEVICES.values() if now_ts - v.get("last_seen", 0) <= 15.0]
-            devs.sort(key=lambda d: d.get("last_seen", 0), reverse=True)
-            self._send_bytes(200, "application/json", json.dumps({"devices": devs}).encode("utf-8"))
+                live_map = {k: dict(v) for k, v in CONNECTED_DEVICES.items() if now_ts - v.get("last_seen", 0) <= 15.0}
+            with CONFIG_LOCK:
+                saved_map = {k: dict(v) for k, v in (CONFIG.get("devices") or {}).items()}
+            merged = []
+            seen_ids = set()
+            for k, lv in live_map.items():
+                sv = saved_map.get(k) or {}
+                merged.append({
+                    "id": k,
+                    "name": sv.get("name") or lv.get("name") or "Device",
+                    "w": lv.get("w") or sv.get("w") or 1024,
+                    "h": lv.get("h") or sv.get("h") or 600,
+                    "ip": lv.get("ip") or sv.get("ip") or "",
+                    "app": bool(lv.get("app", sv.get("app", False))),
+                    "tab": lv.get("tab") or "home",
+                    "online": True,
+                    "custom": bool(sv.get("custom", False)),
+                    "last_seen": lv.get("last_seen", 0),
+                })
+                seen_ids.add(k)
+            for k, sv in saved_map.items():
+                if k in seen_ids:
+                    continue
+                merged.append({
+                    "id": k,
+                    "name": sv.get("name") or "Device",
+                    "w": sv.get("w") or 1024,
+                    "h": sv.get("h") or 600,
+                    "ip": sv.get("ip") or "",
+                    "app": bool(sv.get("app", False)),
+                    "tab": "home",
+                    "online": False,
+                    "custom": bool(sv.get("custom", False)),
+                    "last_seen": 0,
+                })
+            merged.sort(key=lambda d: (0 if d["online"] else 1, -d["last_seen"], d["name"].lower()))
+            self._send_bytes(200, "application/json", json.dumps({"devices": merged}).encode("utf-8"))
         elif self.path.startswith("/audio"):
             with STATE_LOCK:
                 aud = list(STATE.get("audio") or [0] * 32)
@@ -5881,19 +5988,41 @@ class Handler(BaseHTTPRequestHandler):
                     cid = (qs.get("cid") or [""])[0][:24]
                     tab_now = (qs.get("tab") or ["home"])[0][:32]
                     ip = self.client_address[0]
-                    dev_key = f"{ip}|{cid}" if cid else ip
+                    dev_key = cid if cid else ip
                     ua = self.headers.get("User-Agent", "")
+                    cls_name = _classify_device(ua, is_app)
                     with DEVICES_LOCK:
                         CONNECTED_DEVICES[dev_key] = {
                             "id": dev_key,
                             "ip": ip,
-                            "name": _classify_device(ua, is_app),
+                            "name": cls_name,
                             "w": dw,
                             "h": dh,
                             "app": is_app,
                             "tab": tab_now,
                             "last_seen": time.time(),
                         }
+                    with CONFIG_LOCK:
+                        devs = CONFIG.setdefault("devices", {})
+                        ex = devs.get(dev_key)
+                        if not isinstance(ex, dict):
+                            devs[dev_key] = {
+                                "id": dev_key,
+                                "name": cls_name,
+                                "w": dw,
+                                "h": dh,
+                                "ip": ip,
+                                "app": is_app,
+                                "custom": False,
+                                "layout": None,
+                            }
+                            _save_config_locked()
+                        elif ex.get("w") != dw or ex.get("h") != dh or ex.get("ip") != ip or ex.get("app") != is_app:
+                            ex["w"] = dw
+                            ex["h"] = dh
+                            ex["ip"] = ip
+                            ex["app"] = is_app
+                            _save_config_locked()
             except Exception:
                 pass
             with STATE_LOCK:
@@ -5993,6 +6122,22 @@ class Handler(BaseHTTPRequestHandler):
                 _save_config_locked()
                 resp = {"ok": True, "config": CONFIG, "config_rev": CONFIG_REV}
             self._send_bytes(200, "application/json", json.dumps(resp).encode("utf-8"))
+        elif self.path.startswith("/api/devices/delete"):
+            if not self._is_local():
+                self._send_bytes(403, "application/json", b'{"ok":false,"error":"Localhost only"}')
+                return
+            body = self._read_json_body(1024)
+            if body is None or not isinstance(body, dict):
+                self._send_bytes(400, "application/json", b'{"ok":false,"error":"Invalid JSON"}')
+                return
+            dev_id = str(body.get("id") or "").strip()
+            with DEVICES_LOCK:
+                CONNECTED_DEVICES.pop(dev_id, None)
+            with CONFIG_LOCK:
+                (CONFIG.get("devices") or {}).pop(dev_id, None)
+                CONFIG_REV += 1
+                _save_config_locked()
+            self._send_bytes(200, "application/json", b'{"ok":true}')
         elif self.path.startswith("/api/reset_config"):
             if not self._is_local():
                 self._send_bytes(403, "application/json", b'{"ok":false,"error":"Localhost only"}')
