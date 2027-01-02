@@ -160,7 +160,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   .tablet-screen {
     position: relative;
-    background: #0e0e12; border-radius: 8px; overflow: hidden;
+    background: #000000; border-radius: 8px; overflow: hidden;
     display: flex; flex-direction: column; padding: 6px;
   }
   .tablet-main {
@@ -176,13 +176,13 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   .tablet-tab {
     flex: 1; display: flex; align-items: center; justify-content: center;
-    border-radius: 12px; background: rgba(22, 22, 29, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 12px; background: rgba(8, 8, 12, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.16);
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48); backdrop-filter: blur(6px);
     color: #94a3b8; font-size: 13px; font-weight: 700; cursor: pointer;
   }
   .tablet-tab.active {
-    background: rgba(39, 37, 70, 0.86); border-color: #6366f1;
+    background: rgba(24, 22, 46, 0.92); border-color: #6366f1;
     box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35); color: #fff;
   }
   .preview-banners { display: flex; flex-direction: column; flex-shrink: 0; }
@@ -190,18 +190,18 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     display: grid; grid-template-columns: repeat(3, 1fr); min-height: 0; overflow: hidden;
   }
   .stat-mock {
-    background: rgba(21, 25, 36, 0.78); border: 1px solid #263044;
+    background: rgba(5, 7, 11, 0.90); border: 1px solid #182030;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
   }
   .stat-mock .lbl { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
   .stat-mock .val { font-size: 22px; font-weight: 700; color: #38bdf8; }
   .stat-mock .sub { font-size: 11px; color: #64748b; }
   .banner-nowplay {
-    min-height: 0; overflow: hidden; background: rgba(28, 25, 43, 0.76); border: 1px solid #342d52;
+    min-height: 0; overflow: hidden; background: rgba(7, 6, 12, 0.90); border: 1px solid #201c34;
     padding: 8px 14px; display: flex; flex-direction: column; position: relative;
   }
   .banner-clockplay {
-    min-height: 0; overflow: hidden; background: rgba(28, 25, 43, 0.76); border: 1px solid #342d52;
+    min-height: 0; overflow: hidden; background: rgba(7, 6, 12, 0.90); border: 1px solid #201c34;
     padding: 8px 14px; display: flex; align-items: center; justify-content: space-between;
     position: relative;
   }
@@ -210,7 +210,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   .np-src-seg {
     display: flex; align-items: stretch; height: 46px; padding: 4px;
-    background: rgba(11, 14, 24, 0.82); border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(3, 4, 8, 0.92); border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 14px; gap: 4px;
   }
   .np-src-opt {
@@ -234,7 +234,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   .np-appvol {
     height: 36px; margin-top: 6px; padding: 4px 8px; flex-shrink: 0;
-    background: rgba(15, 20, 32, 0.72); border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(4, 6, 10, 0.88); border: 1px solid rgba(148, 163, 184, 0.16);
     border-radius: 12px; display: flex; align-items: center; gap: 8px;
   }
   .np-av-mute {
@@ -302,8 +302,8 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     width: 72px; height: 48px; border-radius: 14px; font-size: 16px;
   }
   .banner-volume {
-    min-height: 0; overflow: hidden; background: rgba(26, 33, 46, 0.80);
-    border: 1px solid #2d3748; padding: 10px 12px;
+    min-height: 0; overflow: hidden; background: rgba(5, 8, 12, 0.90);
+    border: 1px solid #1a2230; padding: 10px 12px;
     display: flex; align-items: stretch; gap: 12px;
   }
   .ed-vol-mute {
@@ -333,7 +333,7 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     display: grid; flex: 1; min-height: 0;
   }
   .tile-card {
-    background: #1a1a24; border: 2px solid #2d3246; border-radius: 14px;
+    background: #07070b; border: 2px solid #1c2030; border-radius: 14px;
     padding: 6px; cursor: grab; min-height: 0;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     position: relative; text-align: center; user-select: none; overflow: hidden;
@@ -572,7 +572,11 @@ async function init() {
   const aData = await aRes.json();
   CFG = cData.config;
   if (!CFG.screensaver) {
-    CFG.screensaver = { style: "digital", hour24: true, show_seconds: false, show_widgets: true, show_player: true, show_clock_tab: true };
+    CFG.screensaver = { style: "digital", hour24: true, show_seconds: false, show_widgets: true, show_player: true, show_clock_tab: true, idle_timeout: 5, idle_dim: true, offline_sleep_min: 10 };
+  } else {
+    if (typeof CFG.screensaver.idle_timeout !== "number") CFG.screensaver.idle_timeout = 5;
+    if (typeof CFG.screensaver.idle_dim !== "boolean") CFG.screensaver.idle_dim = true;
+    if (typeof CFG.screensaver.offline_sleep_min !== "number") CFG.screensaver.offline_sleep_min = 10;
   }
   APPS = aData.apps || [];
   document.getElementById("tablet_url").textContent = `http://${cData.lan_ip}:${cData.port}`;
@@ -749,6 +753,17 @@ function renderTabOpts() {
       <label><input type="checkbox" ${sv.show_widgets ? "checked" : ""} onchange="CFG.screensaver.show_widgets=this.checked; renderGrid();"> Weather &amp; Temps</label>
       <label><input type="checkbox" ${sv.show_player ? "checked" : ""} onchange="CFG.screensaver.show_player=this.checked; renderGrid();"> Mini Player</label>
       <label><input type="checkbox" ${sv.show_clock_tab ? "checked" : ""} onchange="CFG.screensaver.show_clock_tab=this.checked; renderGrid();"> Clock Tab on Tablet</label>
+      <label>Idle Saver:
+        <select style="width:auto;" onchange="CFG.screensaver.idle_timeout=parseInt(this.value)||0;">
+          ${[0,1,2,5,10,15,30].map(m => `<option value="${m}" ${(sv.idle_timeout ?? 5)===m ? "selected" : ""}>${m===0 ? "Off" : m+"m"}</option>`).join("")}
+        </select>
+      </label>
+      <label><input type="checkbox" ${sv.idle_dim !== false ? "checked" : ""} onchange="CFG.screensaver.idle_dim=this.checked;"> Dim on Idle</label>
+      <label>Offline Sleep:
+        <select style="width:auto;" onchange="CFG.screensaver.offline_sleep_min=parseInt(this.value)||0;">
+          ${[0,5,10,15,30].map(m => `<option value="${m}" ${(sv.offline_sleep_min ?? 10)===m ? "selected" : ""}>${m===0 ? "Off" : m+"m"}</option>`).join("")}
+        </select>
+      </label>
     `;
     return;
   }

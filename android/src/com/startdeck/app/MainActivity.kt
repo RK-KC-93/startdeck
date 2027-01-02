@@ -53,7 +53,7 @@ class MainActivity : Activity() {
         prefs = getSharedPreferences("startdeck_prefs", Context.MODE_PRIVATE)
 
         webView = WebView(this)
-        webView.setBackgroundColor(0xFF0A0E17.toInt())
+        webView.setBackgroundColor(0xFF000000.toInt())
         val ws = webView.settings
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
@@ -125,6 +125,18 @@ class MainActivity : Activity() {
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+        }
+    }
+
+    private fun setScreenBrightnessInternal(level: Float) {
+        mainHandler.post {
+            val lp = window.attributes
+            lp.screenBrightness = if (level < 0f) {
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            } else {
+                level.coerceIn(0.01f, 1.0f)
+            }
+            window.attributes = lp
         }
     }
 
@@ -240,6 +252,7 @@ class MainActivity : Activity() {
     private fun openLivePc(ip: String, port: Int) {
         showingOffline = false
         setKeepScreenOnInternal(true)
+        setScreenBrightnessInternal(-1f)
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.post {
             if (!destroyed) {
@@ -341,19 +354,20 @@ class MainActivity : Activity() {
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-html,body{width:100%;height:100%;background:#0a0e17;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;overflow:hidden;}
-.wrap{display:flex;flex-direction:column;justify-content:space-between;align-items:center;height:100%;padding:10px;text-align:center;gap:10px;}
-.top-bar{width:100%;}
+html,body{width:100%;height:100%;background:#000000;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;overflow:hidden;}
+.wrap{display:flex;flex-direction:column;justify-content:space-between;align-items:center;height:100%;padding:10px;text-align:center;}
+.top-bar{width:100%;margin-bottom:10px;}
 .ver-line{margin-top:6px;font-size:11px;color:#64748b;}
-.wake-btn{width:100%;height:58px;background:rgba(16,185,129,.26);color:#d1fae5;border:1px solid rgba(52,211,153,.65);border-radius:14px;font-size:16px;font-weight:700;}
+.wake-btn{width:100%;height:58px;background:rgba(16,185,129,.22);color:#d1fae5;border:1px solid rgba(52,211,153,.55);border-radius:14px;font-size:16px;font-weight:700;}
 .wake-btn:active{transform:scale(.99);}
-.center{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;width:100%;}
-.time{font-size:76px;font-weight:800;letter-spacing:-2px;line-height:1;color:#f8fafc;}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;width:100%;position:relative;transition:transform 0.8s ease;}
+.time{font-size:76px;font-weight:800;letter-spacing:-2px;line-height:1;color:#e2e8f0;}
 .date{font-size:18px;color:#94a3b8;margin-top:10px;}
-.status{margin-top:14px;font-size:13px;color:#94a3b8;background:rgba(15,23,42,.85);border:1px solid rgba(51,65,85,.7);padding:6px 14px;border-radius:999px;}
-.bottom{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;}
+.status{margin-top:14px;font-size:13px;color:#94a3b8;background:#080a10;border:1px solid #1a2030;padding:6px 14px;border-radius:999px;}
+.bottom{display:flex;flex-direction:column;align-items:center;width:100%;margin-top:10px;}
 .set-link{background:none;border:none;color:#64748b;font-size:13px;padding:6px 12px;text-decoration:underline;}
-.toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:#1e293b;color:#f8fafc;border:1px solid #38bdf8;padding:8px 16px;border-radius:999px;font-size:13px;display:none;}
+.toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:#0f172a;color:#f8fafc;border:1px solid #38bdf8;padding:8px 16px;border-radius:999px;font-size:13px;display:none;}
+.blackout{position:fixed;top:0;left:0;right:0;bottom:0;background:#000000;z-index:9999;display:none;}
 </style>
 </head>
 <body>
@@ -362,7 +376,7 @@ html,body{width:100%;height:100%;background:#0a0e17;color:#f8fafc;font-family:-a
     <button class="wake-btn" id="wakeBtn" style="$wakeBtnStyle" onclick="doWake()">Power On PC</button>
     <div class="ver-line">$verText</div>
   </div>
-  <div class="center">
+  <div class="center" id="centerBox">
     <div class="time" id="t">--:--</div>
     <div class="date" id="d">---</div>
     <div class="status">$pcName &bull; Offline ($ipLabel) &bull; Waiting to reconnect&hellip;</div>
@@ -371,8 +385,11 @@ html,body{width:100%;height:100%;background:#0a0e17;color:#f8fafc;font-family:-a
     <button class="set-link" onclick="setIp()">Set PC IP manually</button>
   </div>
 </div>
+<div class="blackout" id="blackout" onclick="wakeScreen()"></div>
 <div class="toast" id="toast"></div>
 <script>
+var offlineAt=Date.now(),isBlackout=false,shiftStep=0;
+var shiftPts=[[0,0],[10,0],[10,10],[0,10],[-10,10],[-10,0],[-10,-10],[0,-10],[10,-10]];
 function tick(){
   var n=new Date();
   var h=n.getHours(),m=n.getMinutes();
@@ -380,6 +397,23 @@ function tick(){
   var days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   var mos=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   document.getElementById('d').textContent=days[n.getDay()]+', '+mos[n.getMonth()]+' '+n.getDate();
+  if(!isBlackout && Date.now()-offlineAt>=600000){
+    isBlackout=true;
+    document.getElementById('blackout').style.display='block';
+    if(window.StartDeckNative && StartDeckNative.setScreenBrightness){StartDeckNative.setScreenBrightness(0.01);}
+  }
+}
+function wakeScreen(){
+  isBlackout=false;
+  offlineAt=Date.now();
+  document.getElementById('blackout').style.display='none';
+  if(window.StartDeckNative && StartDeckNative.setScreenBrightness){StartDeckNative.setScreenBrightness(-1);}
+}
+function shiftCenter(){
+  shiftStep=(shiftStep+1)%shiftPts.length;
+  var pt=shiftPts[shiftStep];
+  var c=document.getElementById('centerBox');
+  if(c){c.style.transform='translate('+pt[0]+'px,'+pt[1]+'px)';}
 }
 function showToast(msg){
   var el=document.getElementById('toast');
@@ -387,6 +421,7 @@ function showToast(msg){
   setTimeout(function(){el.style.display='none';},2500);
 }
 function doWake(){
+  offlineAt=Date.now();
   if(window.StartDeckNative && StartDeckNative.wakePc('')){
     showToast('Wake-on-LAN magic packet sent!');
   } else {
@@ -394,10 +429,11 @@ function doWake(){
   }
 }
 function setIp(){
+  offlineAt=Date.now();
   var v=prompt('Enter PC IP or IP:Port', '$ipLabel');
   if(v && window.StartDeckNative){StartDeckNative.setManualPc(v);}
 }
-tick();setInterval(tick,1000);
+tick();setInterval(tick,1000);setInterval(shiftCenter,60000);
 </script>
 </body>
 </html>
@@ -431,7 +467,11 @@ tick();setInterval(tick,1000);
         updatingApk = true
         Thread {
             try {
-                val outFile = File(cacheDir, "StartDeck-update.apk")
+                val outFile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    File(cacheDir, "StartDeck-update.apk")
+                } else {
+                    File(externalCacheDir ?: cacheDir, "StartDeck-update.apk")
+                }
                 val conn = URL(apkUrl).openConnection() as HttpURLConnection
                 conn.connectTimeout = 5000
                 conn.readTimeout = 15000
@@ -462,10 +502,16 @@ tick();setInterval(tick,1000);
                         permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(permIntent)
                     } else {
-                        val uri = Uri.parse("content://com.startdeck.app.apkprovider/update.apk")
                         val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(uri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                val uri = Uri.parse("content://com.startdeck.app.apkprovider/update.apk")
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            } else {
+                                outFile.setReadable(true, false)
+                                setDataAndType(Uri.fromFile(outFile), "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
                         }
                         startActivity(installIntent)
                     }
@@ -509,6 +555,11 @@ tick();setInterval(tick,1000);
         @JavascriptInterface
         fun setKeepScreenOn(enabled: Boolean) {
             setKeepScreenOnInternal(enabled)
+        }
+
+        @JavascriptInterface
+        fun setScreenBrightness(level: Float) {
+            setScreenBrightnessInternal(level)
         }
 
         @JavascriptInterface

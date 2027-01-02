@@ -513,6 +513,9 @@ def default_config():
             "show_widgets": True,
             "show_player": True,
             "show_clock_tab": True,
+            "idle_timeout": 5,
+            "idle_dim": True,
+            "offline_sleep_min": 10,
         },
         "tabs": [
             {
@@ -642,6 +645,14 @@ def _sanitize_config(raw):
 
     raw_sv = raw.get("screensaver")
     if isinstance(raw_sv, dict):
+        try:
+            idle_t = max(0, min(60, int(raw_sv.get("idle_timeout", 5))))
+        except Exception:
+            idle_t = 5
+        try:
+            off_s = max(0, min(60, int(raw_sv.get("offline_sleep_min", 10))))
+        except Exception:
+            off_s = 10
         d["screensaver"] = {
             "style": "analog" if raw_sv.get("style") == "analog" else "digital",
             "hour24": bool(raw_sv.get("hour24", True)),
@@ -649,6 +660,9 @@ def _sanitize_config(raw):
             "show_widgets": bool(raw_sv.get("show_widgets", True)),
             "show_player": bool(raw_sv.get("show_player", True)),
             "show_clock_tab": bool(raw_sv.get("show_clock_tab", True)),
+            "idle_timeout": idle_t,
+            "idle_dim": bool(raw_sv.get("idle_dim", True)),
+            "offline_sleep_min": off_s,
         }
 
     tabs = []
@@ -2469,17 +2483,19 @@ HTML = """<!DOCTYPE html>
 <style>
   * { box-sizing: border-box; -webkit-box-sizing: border-box; }
   html, body {
-    background: #0e0e12;
-    color: #f1f5f9;
+    background: #000000;
+    color: #e2e8f0;
     font-family: Roboto, Arial, sans-serif;
     margin: 0;
-    padding: 6px;
+    padding: 8px;
     height: 100%;
     box-sizing: border-box;
     overflow: hidden;
   }
   table.shell {
     position: relative;
+    top: 0;
+    left: 0;
     z-index: 1;
     width: 100%;
     height: 100%;
@@ -2521,15 +2537,15 @@ HTML = """<!DOCTYPE html>
     text-align: center;
     vertical-align: middle;
     border-radius: 16px;
-    background: #1a1a22;
-    border: 1px solid #2b2b38;
+    background: #050508;
+    border: 1px solid #181a24;
     font-size: 14px;
     font-weight: bold;
     padding: 4px;
   }
   td.stat {
-    background: rgba(21, 25, 36, 0.78);
-    border-color: #263044;
+    background: rgba(5, 7, 11, 0.90);
+    border-color: #182030;
     cursor: pointer;
   }
   .label {
@@ -2560,8 +2576,8 @@ HTML = """<!DOCTYPE html>
   .card.nowplay {
     width: 100%;
     height: 100%;
-    background: rgba(28, 25, 43, 0.76);
-    border: 1px solid #342d52;
+    background: rgba(7, 6, 12, 0.90);
+    border: 1px solid #201c34;
     padding: 8px 14px;
     text-align: left;
     position: relative;
@@ -2696,8 +2712,8 @@ HTML = """<!DOCTYPE html>
   .card.volcard {
     width: 100%;
     height: 100%;
-    background: rgba(26, 33, 46, 0.80);
-    border: 1px solid #2d3748;
+    background: rgba(5, 8, 12, 0.90);
+    border: 1px solid #1a2230;
     padding: 10px 12px;
   }
   table.vol_tbl {
@@ -2802,8 +2818,8 @@ HTML = """<!DOCTYPE html>
     position: relative;
     width: 100%;
     height: 46px;
-    background: rgba(11, 14, 24, 0.82);
-    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(3, 4, 8, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 14px;
     padding: 4px;
     box-sizing: border-box;
@@ -2911,8 +2927,8 @@ HTML = """<!DOCTYPE html>
     box-sizing: border-box;
   }
   .mh_card {
-    background: rgba(28, 25, 43, 0.78);
-    border: 1px solid #342d52;
+    background: rgba(7, 6, 12, 0.90);
+    border: 1px solid #201c34;
     border-radius: 16px;
     padding: 10px 14px;
     margin-bottom: 8px;
@@ -2952,8 +2968,8 @@ HTML = """<!DOCTYPE html>
     border-radius: 16px;
   }
   .mh_empty {
-    background: rgba(28, 25, 43, 0.72);
-    border: 1px solid #342d52;
+    background: rgba(7, 6, 12, 0.90);
+    border: 1px solid #201c34;
     border-radius: 16px;
     padding: 36px 18px;
     text-align: center;
@@ -2964,8 +2980,8 @@ HTML = """<!DOCTYPE html>
   .np_appvol_card {
     width: 100%;
     height: 36px;
-    background: rgba(15, 20, 32, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(4, 6, 10, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.16);
     border-radius: 12px;
     padding: 4px 8px;
     box-sizing: border-box;
@@ -3093,8 +3109,8 @@ HTML = """<!DOCTYPE html>
     position: relative;
     width: 100%;
     height: 100%;
-    background: rgba(14, 14, 18, 0.70);
-    border: 1px solid #1e1e28;
+    background: #000000;
+    border: 1px solid #14141c;
     display: table;
   }
   .clk_apk_bar {
@@ -3157,12 +3173,12 @@ HTML = """<!DOCTYPE html>
     cursor: pointer;
   }
 
-  td.btn { cursor: pointer; border: 2px solid #2d3246; }
-  td.vol  { background: #1a212e; border-color: #2d3748; }
-  td.app  { background: #1a1a22; border-color: #2d2d3a; }
-  td.code { background: #161f36; border-color: #283a66; }
-  td.game { background: #1a2420; border-color: #294438; }
-  td.sys  { background: #24191c; border-color: #4a2a33; }
+  td.btn { cursor: pointer; border: 2px solid #1c2030; }
+  td.vol  { background: #07090d; border-color: #1a2230; }
+  td.app  { background: #07070b; border-color: #1c1c26; }
+  td.code { background: #060a12; border-color: #192644; }
+  td.game { background: #060c09; border-color: #182c24; }
+  td.sys  { background: #100709; border-color: #301a20; }
   td.btn:active { background: #312e81; border-color: #6366f1; }
   td.btn svg { width: 32px; height: 32px; display: block; margin: 0 auto 4px auto; }
 
@@ -3185,8 +3201,8 @@ HTML = """<!DOCTYPE html>
     text-align: center;
     vertical-align: middle;
     border-radius: 12px;
-    background: rgba(22, 22, 29, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(8, 8, 12, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.16);
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48);
     color: #94a3b8;
     font-size: 13px;
@@ -3195,7 +3211,7 @@ HTML = """<!DOCTYPE html>
     padding: 6px 2px;
   }
   td.tab.active {
-    background: rgba(39, 37, 70, 0.86);
+    background: rgba(24, 22, 46, 0.92);
     border-color: #6366f1;
     box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
     color: #ffffff;
@@ -3225,8 +3241,8 @@ HTML = """<!DOCTYPE html>
     margin-top: 16px;
     padding: 8px 18px;
     border-radius: 20px;
-    background: #181c28;
-    border: 1px solid #283044;
+    background: #07090f;
+    border: 1px solid #1a2030;
     font-size: 16px;
     color: #cbd5e1;
   }
@@ -3297,7 +3313,7 @@ HTML = """<!DOCTYPE html>
 </head>
 <body>
 <canvas id="wave_cv" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:0;pointer-events:none;"></canvas>
-<table class="shell">
+<table class="shell" id="deck_shell">
   <tr>
     <td class="maincell">
       <div id="main_area">
@@ -3477,7 +3493,7 @@ HTML = """<!DOCTYPE html>
             <div class="clock_box" onclick="goHomeTab()">
               <div id="clk_analog_wrap" style="display:none;">
                 <svg id="clk_analog_svg" viewBox="0 0 200 200" style="width:190px;height:190px;display:block;margin:0 auto 8px auto;">
-                  <circle cx="100" cy="100" r="92" fill="#141622" stroke="#2c3148" stroke-width="4"/>
+                  <circle cx="100" cy="100" r="92" fill="#05060a" stroke="#1c2030" stroke-width="4"/>
                   <line x1="100" y1="14" x2="100" y2="24" stroke="#64748b" stroke-width="3" stroke-linecap="round"/>
                   <line x1="100" y1="176" x2="100" y2="186" stroke="#64748b" stroke-width="3" stroke-linecap="round"/>
                   <line x1="14" y1="100" x2="24" y2="100" stroke="#64748b" stroke-width="3" stroke-linecap="round"/>
@@ -3536,6 +3552,14 @@ HTML = """<!DOCTYPE html>
     </td>
   </tr>
 </table>
+<div id="oled_aod" style="position:fixed;top:0;left:0;width:100%;height:100%;background:#000000;z-index:9000;display:none;overflow:hidden;cursor:pointer;">
+  <div id="aod_box" style="position:absolute;text-align:center;padding:8px 14px;">
+    <div id="aod_time" style="font-size:64px;font-weight:bold;color:#cbd5e1;letter-spacing:2px;line-height:1.05;">00:00</div>
+    <div id="aod_date" style="font-size:16px;color:#64748b;margin-top:4px;">--</div>
+    <div id="aod_sub" style="font-size:13px;color:#475569;margin-top:8px;max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+  </div>
+</div>
+<div id="oled_blackout" style="position:fixed;top:0;left:0;width:100%;height:100%;background:#000000;z-index:9500;display:none;cursor:pointer;"></div>
 <div id="dlg_wrap" style="display:none;" onclick="closeDialog()">
   <div id="dlg_box" onclick="event.stopPropagation()">
     <div id="dlg_title">Notice</div>
@@ -3563,6 +3587,132 @@ var statusTimer = null;
 var pcInfo = null;
 var shutdownArmed = false;
 var shutdownTimer = null;
+
+var shiftPts = [[0,0],[3,0],[3,3],[0,3],[-3,3],[-3,0],[-3,-3],[0,-3],[3,-3]];
+var shiftIdx = 0;
+var lastActivityTs = new Date().getTime();
+var idleActive = false;
+var aodShiftTs = 0;
+var offlineSinceTs = 0;
+var blackoutActive = false;
+
+function setNativeBrightness(val) {
+  try {
+    if (window.StartDeckNative && window.StartDeckNative.setScreenBrightness) {
+      window.StartDeckNative.setScreenBrightness(val);
+    }
+  } catch (e) {}
+}
+
+function runPixelShift() {
+  shiftIdx = (shiftIdx + 1) % shiftPts.length;
+  var pt = shiftPts[shiftIdx];
+  var sh = document.getElementById("deck_shell");
+  if (sh) {
+    sh.style.left = pt[0] + "px";
+    sh.style.top = pt[1] + "px";
+  }
+}
+setInterval(runPixelShift, 90000);
+
+function positionAodBox() {
+  var box = document.getElementById("aod_box");
+  if (!box) return;
+  var vw = window.innerWidth || document.documentElement.clientWidth || 600;
+  var vh = window.innerHeight || document.documentElement.clientHeight || 400;
+  var bw = box.offsetWidth || 240;
+  var bh = box.offsetHeight || 120;
+  var maxX = Math.max(16, vw - bw - 16);
+  var maxY = Math.max(20, vh - bh - 20);
+  var rx = 16 + Math.floor(Math.random() * Math.max(1, maxX - 16));
+  var ry = 20 + Math.floor(Math.random() * Math.max(1, maxY - 20));
+  box.style.left = rx + "px";
+  box.style.top = ry + "px";
+}
+
+function enterIdleMode() {
+  if (idleActive || isOffline) return;
+  idleActive = true;
+  var sv = (layoutCfg && layoutCfg.screensaver) || {};
+  var dimOn = (sv.idle_dim !== false);
+  var aod = document.getElementById("oled_aod");
+  var box = document.getElementById("aod_box");
+  if (aod) aod.style.display = "block";
+  if (box) box.style.opacity = dimOn ? "0.52" : "0.85";
+  if (dimOn) setNativeBrightness(0.05);
+  positionAodBox();
+  aodShiftTs = new Date().getTime();
+}
+
+function exitIdleMode() {
+  if (!idleActive) return;
+  idleActive = false;
+  var aod = document.getElementById("oled_aod");
+  if (aod) aod.style.display = "none";
+  setNativeBrightness(-1);
+}
+
+function enterBlackout() {
+  if (blackoutActive) return;
+  blackoutActive = true;
+  var bo = document.getElementById("oled_blackout");
+  if (bo) bo.style.display = "block";
+  setNativeBrightness(0.01);
+  releaseWakeLock();
+}
+
+function exitBlackout() {
+  if (!blackoutActive) return;
+  blackoutActive = false;
+  var bo = document.getElementById("oled_blackout");
+  if (bo) bo.style.display = "none";
+  setNativeBrightness(-1);
+}
+
+function checkOledTimers() {
+  var now = new Date().getTime();
+  var sv = (layoutCfg && layoutCfg.screensaver) || {};
+  if (isOffline) {
+    var offMin = (typeof sv.offline_sleep_min === "number") ? sv.offline_sleep_min : 10;
+    if (!blackoutActive && offMin > 0 && offlineSinceTs > 0 && (now - offlineSinceTs) >= offMin * 60000) {
+      enterBlackout();
+    }
+    return;
+  }
+  var idleMin = (typeof sv.idle_timeout === "number") ? sv.idle_timeout : 5;
+  if (idleMin <= 0) {
+    if (idleActive) exitIdleMode();
+    return;
+  }
+  if (!idleActive && (now - lastActivityTs) >= idleMin * 60000) {
+    enterIdleMode();
+  } else if (idleActive && (now - aodShiftTs) >= 45000) {
+    positionAodBox();
+    aodShiftTs = now;
+  }
+}
+
+function onUserWakeEvent(e) {
+  lastActivityTs = new Date().getTime();
+  if (blackoutActive) {
+    exitBlackout();
+    offlineSinceTs = lastActivityTs;
+    if (e && e.preventDefault) e.preventDefault();
+    if (e && e.stopPropagation) e.stopPropagation();
+    return;
+  }
+  if (idleActive) {
+    exitIdleMode();
+    if (e && e.preventDefault) e.preventDefault();
+    if (e && e.stopPropagation) e.stopPropagation();
+  }
+}
+
+if (document.addEventListener) {
+  document.addEventListener("touchstart", onUserWakeEvent, true);
+  document.addEventListener("mousedown", onUserWakeEvent, true);
+  document.addEventListener("keydown", onUserWakeEvent, true);
+}
 
 var statMode = {cpu: 0, gpu: 0, vram: 0};
 var pomoSecs = 25 * 60;
@@ -4195,8 +4345,24 @@ function tickClockAndPomo() {
   document.getElementById("clk_time").textContent = timeStr;
   var days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
   var mons = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  document.getElementById("clk_date").textContent =
-    days[now.getDay()] + ", " + mons[now.getMonth()] + " " + now.getDate() + " " + now.getFullYear();
+  var dateStr = days[now.getDay()] + ", " + mons[now.getMonth()] + " " + now.getDate() + " " + now.getFullYear();
+  document.getElementById("clk_date").textContent = dateStr;
+
+  var aodT = document.getElementById("aod_time");
+  var aodD = document.getElementById("aod_date");
+  var aodS = document.getElementById("aod_sub");
+  if (aodT) aodT.textContent = timeStr;
+  if (aodD) aodD.textContent = dateStr;
+  if (aodS) {
+    var subTxt = "";
+    if (latestData && latestData.media && latestData.media.playing && latestData.media.title) {
+      subTxt = latestData.media.title;
+    } else if (latestData && latestData.stats && latestData.stats.cpu) {
+      subTxt = "CPU " + latestData.stats.cpu.temp + "\u00B0C \u2022 GPU " + latestData.stats.gpu.temp + "\u00B0C";
+    }
+    aodS.textContent = subTxt;
+  }
+  checkOledTimers();
 
   var hrEl = document.getElementById("ana_hr");
   var minEl = document.getElementById("ana_min");
@@ -5184,6 +5350,8 @@ function releaseWakeLock() {
 
 function enterOffline() {
   isOffline = true;
+  offlineSinceTs = new Date().getTime();
+  if (idleActive) exitIdleMode();
   tabBeforeOffline = (currentTab && currentTab !== "__screensaver__") ? currentTab : "home";
   setTab("__screensaver__", true);
   releaseWakeLock();
@@ -5227,6 +5395,10 @@ function updateStatus() {
         }
         if (isOffline) {
           isOffline = false;
+          offlineSinceTs = 0;
+          if (blackoutActive) exitBlackout();
+          setNativeBrightness(-1);
+          lastActivityTs = new Date().getTime();
           setTab(tabBeforeOffline, true);
           requestWakeLock();
           updateClockBars();
@@ -5360,7 +5532,7 @@ function drawSineLayer(ctx, w, h, freq, phase, ampScale, bandOffset, bandSpan, s
 
 function drawWaveLoop() {
   var cv = document.getElementById("wave_cv");
-  if (!waveEnabled()) {
+  if (!waveEnabled() || idleActive || blackoutActive) {
     if (cv) {
       cv.style.display = "none";
       if (cv.width > 0 && cv.height > 0) {

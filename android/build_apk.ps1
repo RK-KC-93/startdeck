@@ -98,7 +98,7 @@ if ($LASTEXITCODE -ne 0) { throw "kotlinc failed" }
 # 3. Convert to classes.dex
 $DexOut = Join-Path $BuildDir "dex"
 New-Item -ItemType Directory -Force -Path $DexOut | Out-Null
-& $D8 --min-api 24 --lib $AndroidJar --output $DexOut $AppJar $KotlinStdlib
+& $D8 --min-api 21 --lib $AndroidJar --output $DexOut $AppJar $KotlinStdlib
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 # 4. Package classes.dex into APK
