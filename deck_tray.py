@@ -202,8 +202,12 @@ def _auto_update_enabled():
         pass
     return True
 
+_update_in_progress = False
+
+
 def _prompt_update(res):
     def _ui():
+        global _update_in_progress
         r = tk.Tk()
         r.withdraw()
         r.attributes("-topmost", True)
@@ -213,7 +217,8 @@ def _prompt_update(res):
             parent=r,
         )
         r.destroy()
-        if ok and res.get("download_url"):
+        if ok and res.get("download_url") and not _update_in_progress:
+            _update_in_progress = True
             append_log(f"Applying update v{res['latest']}...")
             updater.spawn_apply_update(res["download_url"])
     threading.Thread(target=_ui, daemon=True).start()
@@ -240,11 +245,13 @@ def check_updates_menu(icon=None, item=None):
     threading.Thread(target=_worker, daemon=True).start()
 
 def _startup_auto_update():
+    global _update_in_progress
     time.sleep(15)
-    if not _auto_update_enabled():
+    if _update_in_progress or not _auto_update_enabled():
         return
     res = updater.check_for_update()
-    if res.get("ok") and res.get("has_update") and res.get("download_url"):
+    if not _update_in_progress and res.get("ok") and res.get("has_update") and res.get("download_url"):
+        _update_in_progress = True
         append_log(f"Auto-updating to v{res['latest']} ({res['channel']})...")
         updater.spawn_apply_update(res["download_url"])
 
