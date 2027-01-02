@@ -2720,11 +2720,16 @@ HTML = """<!DOCTYPE html>
     vertical-align: middle;
     padding: 0;
   }
-  #thumb {
+  #thumb_box {
     width: 44px;
     height: 44px;
     border-radius: 10px;
     background: #2b2540;
+    overflow: hidden;
+  }
+  #thumb {
+    width: 100%;
+    height: 100%;
     display: block;
   }
   #song {
@@ -3003,9 +3008,7 @@ HTML = """<!DOCTYPE html>
   #media_hub {
     width: 100%;
     height: 100%;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-right: 2px;
+    overflow: hidden;
     box-sizing: border-box;
   }
   .mh_card {
@@ -3015,7 +3018,17 @@ HTML = """<!DOCTYPE html>
     padding: 10px 14px;
     margin-bottom: 8px;
     text-align: left;
+    overflow: hidden;
+    box-sizing: border-box;
   }
+  .mh_card.mh_compact { padding: 6px 10px; }
+  .mh_card.mh_compact .mh_hdr { margin-bottom: 3px; font-size: 11px; }
+  .mh_card.mh_compact .mh_badge { padding: 2px 8px; font-size: 11px; }
+  .mh_card.mh_compact .prog_touch { padding: 3px 0; }
+  .mh_card.mh_compact .mh_ctrls { margin: 3px 0; }
+  .mh_card.mh_compact .np_appvol_card { height: 28px; padding: 2px 6px; }
+  .mh_card.mh_compact .np_vol_mute { width: 34px; height: 22px; }
+  .mh_card.mh_compact .np_vol_track { height: 22px; }
   .mh_hdr {
     margin-bottom: 6px;
     font-size: 13px;
@@ -3419,14 +3432,26 @@ HTML = """<!DOCTYPE html>
   body.large-scr .app_ico, body.large-scr td.btn svg { width: 42px; height: 42px; }
   body.large-scr .card { font-size: 16px; }
   body.large-scr td.tab { font-size: 15px; }
-  #nowplay_card.np_tight .np_src_bar { margin-bottom: 3px; }
-  #nowplay_card.np_tight .np_src_seg { height: 30px; padding: 2px; }
-  #nowplay_card.np_tight #thumb { width: 28px; height: 28px; }
-  #nowplay_card.np_tight .prog_touch { padding: 3px 0; }
+  #nowplay_card.np_tight .np_src_bar { margin-bottom: 4px; }
+  #nowplay_card.np_tight .np_src_seg { height: 34px; padding: 2px; }
+  #nowplay_card.np_tight #thumb_box { width: 32px; height: 32px; }
+  #nowplay_card.np_tight .prog_touch { padding: 4px 0; }
   #nowplay_card.np_tight .np_stage { padding: 2px 2px 0 2px; }
-  #nowplay_card.np_tight .np_appvol_card { height: 26px; padding: 2px 6px; }
-  #nowplay_card.np_tight .np_vol_mute { height: 20px; width: 32px; }
-  #nowplay_card.np_tight .np_vol_track { height: 20px; }
+  #nowplay_card.np_tight .np_appvol_card { height: 30px; padding: 2px 6px; }
+  #nowplay_card.np_tight .np_vol_mute { height: 24px; width: 36px; }
+  #nowplay_card.np_tight .np_vol_track { height: 24px; }
+  #nowplay_card.np_ultra { padding: 5px 10px; }
+  #nowplay_card.np_ultra .np_src_bar { margin-bottom: 2px; }
+  #nowplay_card.np_ultra .np_src_seg { height: 26px; padding: 2px; }
+  #nowplay_card.np_ultra td.np_src_opt { font-size: 11px; }
+  #nowplay_card.np_ultra #thumb_box { width: 24px; height: 24px; }
+  #nowplay_card.np_ultra #song { font-size: 13px; }
+  #nowplay_card.np_ultra #artist { font-size: 10px; }
+  #nowplay_card.np_ultra .prog_touch { padding: 2px 0; }
+  #nowplay_card.np_ultra #np_appvol_row { padding-top: 3px; }
+  #nowplay_card.np_ultra .np_appvol_card { height: 24px; padding: 1px 5px; }
+  #nowplay_card.np_ultra .np_vol_mute { height: 18px; width: 30px; }
+  #nowplay_card.np_ultra .np_vol_track { height: 18px; }
 </style>
 </head>
 <body>
@@ -3460,120 +3485,104 @@ HTML = """<!DOCTYPE html>
         </div>
         <div class="deck_row" id="row_nowplay" style="display:none;">
           <div class="card nowplay" id="nowplay_card">
-            <table class="np_layout">
-              <tr>
-                <td class="np_row_fit">
-                  <div class="np_src_bar" id="np_src_bar" style="display:none;">
-                    <div class="np_src_seg">
-                      <div class="np_src_inner">
-                        <div class="np_src_thumb" id="np_src_thumb"></div>
-                        <table class="np_src_tbl"><tr id="np_src_row"></tr></table>
+            <div class="np_src_bar" id="np_src_bar" style="display:none;">
+              <div class="np_src_seg">
+                <div class="np_src_inner">
+                  <div class="np_src_thumb" id="np_src_thumb"></div>
+                  <table class="np_src_tbl"><tr id="np_src_row"></tr></table>
+                </div>
+              </div>
+              <div class="np_src_menu" id="np_src_menu"></div>
+            </div>
+            <div id="np_top_wrap">
+              <table class="np_top">
+                <tr>
+                  <td style="width:48px;">
+                    <div id="thumb_box"><img id="thumb" src="" style="display:none;"></div>
+                  </td>
+                  <td style="max-width:0; width:100%;">
+                    <div id="song">Nothing Playing</div>
+                    <div id="artist"></div>
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <div id="np_prog_wrap">
+              <table class="prog_tbl">
+                <tr>
+                  <td class="prog_time" id="prog_cur">0:00</td>
+                  <td style="padding:0 6px;">
+                    <div class="prog_touch" id="prog_touch">
+                      <div class="prog_wrap" id="prog_wrap">
+                        <div id="prog_bar"></div>
+                        <div id="prog_thumb"></div>
                       </div>
                     </div>
-                    <div class="np_src_menu" id="np_src_menu"></div>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td class="np_row_fit">
-                  <table class="np_top">
-                    <tr>
-                      <td style="width:48px;">
-                        <img id="thumb" src="" style="display:none;">
-                      </td>
-                      <td style="max-width:0; width:100%;">
-                        <div id="song">Nothing Playing</div>
-                        <div id="artist"></div>
-                      </td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-              <tr>
-                <td class="np_row_fit">
-                  <table class="prog_tbl">
-                    <tr>
-                      <td class="prog_time" id="prog_cur">0:00</td>
-                      <td style="padding:0 6px;">
-                        <div class="prog_touch" id="prog_touch">
-                          <div class="prog_wrap" id="prog_wrap">
-                            <div id="prog_bar"></div>
-                            <div id="prog_thumb"></div>
-                          </div>
+                  </td>
+                  <td class="prog_time r" id="prog_dur">0:00</td>
+                </tr>
+              </table>
+            </div>
+            <div class="np_stage" id="np_stage">
+              <table class="np_float_tbl">
+                <tr>
+                  <td class="np_first" style="width:16.66%;">
+                    <div class="ctrl" onclick="hit('prev')">
+                      <div class="ctrl_in">
+                        <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                      </div>
+                    </div>
+                  </td>
+                  <td style="width:16.67%;">
+                    <div class="ctrl" onclick="hit('seek_back')">
+                      <div class="ctrl_in">-5s</div>
+                    </div>
+                  </td>
+                  <td style="width:33.34%;">
+                    <div class="ctrl primary" id="pp_btn" onclick="hit('play_pause')">
+                      <div class="ctrl_in">
+                        <svg id="icon_play" viewBox="0 0 24 24" fill="#ffffff"><path d="M8 5v14l11-7z"/></svg>
+                        <svg id="icon_pause" viewBox="0 0 24 24" fill="#ffffff" style="display:none;"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                      </div>
+                    </div>
+                  </td>
+                  <td style="width:16.67%;">
+                    <div class="ctrl" onclick="hit('seek_fwd')">
+                      <div class="ctrl_in">+5s</div>
+                    </div>
+                  </td>
+                  <td class="np_last" style="width:16.66%;">
+                    <div class="ctrl" onclick="hit('next')">
+                      <div class="ctrl_in">
+                        <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </div>
+            <div id="np_appvol_row" style="padding-top:6px;opacity:0.42;">
+              <div class="np_appvol_card">
+                <table class="np_av_tbl">
+                  <tr>
+                    <td style="width:50px; padding-right:8px;">
+                      <div class="np_vol_mute" id="np_vol_mute" onclick="toggleAppMute()">
+                        <div class="vol_mute_in">
+                          <svg id="np_ico_on" viewBox="0 0 24 24" fill="#e2e8f0"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                          <svg id="np_ico_off" viewBox="0 0 24 24" fill="#fecaca" style="display:none;"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
                         </div>
-                      </td>
-                      <td class="prog_time r" id="prog_dur">0:00</td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-              <tr>
-                <td class="np_row_stage">
-                  <div class="np_stage">
-                    <table class="np_float_tbl">
-                      <tr>
-                        <td class="np_first" style="width:16.66%;">
-                          <div class="ctrl" onclick="hit('prev')">
-                            <div class="ctrl_in">
-                              <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
-                            </div>
-                          </div>
-                        </td>
-                        <td style="width:16.67%;">
-                          <div class="ctrl" onclick="hit('seek_back')">
-                            <div class="ctrl_in">-5s</div>
-                          </div>
-                        </td>
-                        <td style="width:33.34%;">
-                          <div class="ctrl primary" id="pp_btn" onclick="hit('play_pause')">
-                            <div class="ctrl_in">
-                              <svg id="icon_play" viewBox="0 0 24 24" fill="#ffffff"><path d="M8 5v14l11-7z"/></svg>
-                              <svg id="icon_pause" viewBox="0 0 24 24" fill="#ffffff" style="display:none;"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
-                            </div>
-                          </div>
-                        </td>
-                        <td style="width:16.67%;">
-                          <div class="ctrl" onclick="hit('seek_fwd')">
-                            <div class="ctrl_in">+5s</div>
-                          </div>
-                        </td>
-                        <td class="np_last" style="width:16.66%;">
-                          <div class="ctrl" onclick="hit('next')">
-                            <div class="ctrl_in">
-                              <svg viewBox="0 0 24 24" fill="#e2e8f0"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
-                  </div>
-                </td>
-              </tr>
-              <tr id="np_appvol_row" style="display:none;">
-                <td class="np_row_fit" style="padding-top:6px;">
-                  <div class="np_appvol_card">
-                    <table class="np_av_tbl">
-                      <tr>
-                        <td style="width:50px; padding-right:8px;">
-                          <div class="np_vol_mute" id="np_vol_mute" onclick="toggleAppMute()">
-                            <div class="vol_mute_in">
-                              <svg id="np_ico_on" viewBox="0 0 24 24" fill="#e2e8f0"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
-                              <svg id="np_ico_off" viewBox="0 0 24 24" fill="#fecaca" style="display:none;"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
-                            </div>
-                          </div>
-                        </td>
-                        <td style="height:100%;">
-                          <div class="np_vol_track" id="np_vol_track">
-                            <div class="np_vol_bars" id="np_vol_bars"></div>
-                            <div class="np_vol_pct" id="np_vol_pct">100%</div>
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
-                  </div>
-                </td>
-              </tr>
-            </table>
+                      </div>
+                    </td>
+                    <td style="height:100%;">
+                      <div class="np_vol_track" id="np_vol_track">
+                        <div class="np_vol_bars" id="np_vol_bars"></div>
+                        <div class="np_vol_pct" id="np_vol_pct">App Vol</div>
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
         <div class="deck_row" id="row_volume" style="display:none;">
@@ -3978,6 +3987,76 @@ function setBodyClassFlag(cls, on) {
   b.className = out.join(" ");
 }
 
+function setElClass(el, cls, on) {
+  if (!el) return;
+  var parts = (el.className || "").split(" ");
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] && parts[i] !== cls) out.push(parts[i]);
+  }
+  if (on) out.push(cls);
+  el.className = out.join(" ");
+}
+
+function layoutNowPlay() {
+  var npRow = document.getElementById("row_nowplay");
+  var npCard = document.getElementById("nowplay_card");
+  var stage = document.getElementById("np_stage");
+  if (!npRow || !npCard || !stage || npRow.style.display === "none") return;
+  var cardH = npCard.clientHeight;
+  if (cardH <= 0) return;
+  setElClass(npCard, "np_tight", cardH < 215 && cardH >= 165);
+  setElClass(npCard, "np_ultra", cardH < 165);
+  var padV = (cardH < 165) ? 10 : 16;
+  var srcEl = document.getElementById("np_src_bar");
+  var topEl = document.getElementById("np_top_wrap");
+  var progEl = document.getElementById("np_prog_wrap");
+  var avEl = document.getElementById("np_appvol_row");
+  var fixedH = padV;
+  if (srcEl && srcEl.style.display !== "none") fixedH += srcEl.offsetHeight + ((cardH < 165) ? 2 : (cardH < 215 ? 4 : 8));
+  if (topEl) fixedH += topEl.offsetHeight;
+  if (progEl) fixedH += progEl.offsetHeight;
+  if (avEl && avEl.style.display !== "none") fixedH += avEl.offsetHeight;
+  var stageH = Math.max(28, cardH - fixedH - 2);
+  stage.style.height = stageH + "px";
+}
+
+function layoutMediaHub() {
+  var hub = document.getElementById("media_hub");
+  var area = document.getElementById("main_area");
+  if (!hub || !area || currentTab !== "__media__") return;
+  var H = area.clientHeight;
+  if (H <= 0) return;
+  var sp = (layoutCfg && layoutCfg.spacing) ? layoutCfg.spacing : 8;
+  var cards = [];
+  for (var i = 0; i < hub.children.length; i++) {
+    if ((hub.children[i].className || "").indexOf("mh_card") !== -1) cards.push(hub.children[i]);
+  }
+  var n = cards.length;
+  if (n === 0) return;
+  var cardH = Math.max(90, Math.floor((H - (n - 1) * sp) / n));
+  for (var j = 0; j < n; j++) {
+    var c = cards[j];
+    c.style.height = ((j === n - 1) ? Math.max(90, H - j * (cardH + sp)) : cardH) + "px";
+    c.style.marginBottom = (j < n - 1 ? sp : 0) + "px";
+    setElClass(c, "mh_compact", cardH < 215);
+    var ch = c.clientHeight;
+    var used = (cardH < 215) ? 14 : 22;
+    var ctrls = null;
+    for (var k = 0; k < c.children.length; k++) {
+      var child = c.children[k];
+      if ((child.className || "").indexOf("mh_ctrls") !== -1) {
+        ctrls = child;
+      } else {
+        used += child.offsetHeight;
+      }
+    }
+    if (ctrls) {
+      ctrls.style.height = Math.max(24, ch - used - 8) + "px";
+    }
+  }
+}
+
 function layoutRows() {
   var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
   var vh = window.innerHeight || document.documentElement.clientHeight || 600;
@@ -3991,6 +4070,10 @@ function layoutRows() {
   var H = area ? area.clientHeight : 0;
   if (H <= 0) return;
   var sp = (layoutCfg && layoutCfg.spacing) ? layoutCfg.spacing : 8;
+  if (currentTab === "__media__") {
+    layoutMediaHub();
+    return;
+  }
   if (currentTab === "__screensaver__") {
     var sv = (layoutCfg && layoutCfg.screensaver) || {};
     var cpwr = document.getElementById("row_clock_pwr");
@@ -4024,22 +4107,13 @@ function layoutRows() {
   if (totalFlex < 1) totalFlex = 1;
   var availH = Math.max(0, H - (k - 1) * sp);
   var used = 0;
-  var npEl = document.getElementById("row_nowplay");
-  var npCard = document.getElementById("nowplay_card");
   for (var j = 0; j < k; j++) {
     var rh = (j === k - 1) ? Math.max(0, availH - used) : Math.floor(availH * activeRows[j].flex / totalFlex);
     used += rh;
     activeRows[j].el.style.height = rh + "px";
     activeRows[j].el.style.marginBottom = (j < k - 1 ? sp : 0) + "px";
-    if (npCard && activeRows[j].el === npEl) {
-      var hasTight = (" " + npCard.className + " ").indexOf(" np_tight ") !== -1;
-      if (rh < 195 && !hasTight) {
-        npCard.className = npCard.className + " np_tight";
-      } else if (rh >= 195 && hasTight) {
-        npCard.className = npCard.className.replace(" np_tight", "");
-      }
-    }
   }
+  layoutNowPlay();
 }
 
 window.onresize = function() {
@@ -4928,6 +5002,7 @@ function renderMediaSources(sessions, activeId) {
     bar.style.display = "none";
     rowEl.innerHTML = "";
     menuEl.style.display = "none";
+    layoutNowPlay();
     return;
   }
   var sig = activeId + "|";
@@ -5002,7 +5077,8 @@ function renderMediaSources(sessions, activeId) {
   }
 
   moveSrcThumb(activeIdx);
-  setTimeout(function() { moveSrcThumb(activeIdx); }, 40);
+  layoutNowPlay();
+  setTimeout(function() { moveSrcThumb(activeIdx); layoutNowPlay(); }, 40);
 }
 
 var NP_VOL_BARS = 20;
@@ -5018,12 +5094,22 @@ var appVolPending = null;
 function renderAppVolume(av) {
   var row = document.getElementById("np_appvol_row");
   if (!row) return;
+  row.style.display = "";
+  var pct = document.getElementById("np_vol_pct");
+  var btn = document.getElementById("np_vol_mute");
+  var icoOn = document.getElementById("np_ico_on");
+  var icoOff = document.getElementById("np_ico_off");
   if (!av || !av.proc) {
     appVolProc = "";
-    row.style.display = "none";
+    row.style.opacity = "0.42";
+    for (var z = 0; z < npVolBarEls.length; z++) npVolBarEls[z].className = "np_vol_bar";
+    if (pct) pct.textContent = "App Vol";
+    if (btn) btn.className = "np_vol_mute";
+    if (icoOn) icoOn.style.display = "block";
+    if (icoOff) icoOff.style.display = "none";
     return;
   }
-  row.style.display = "";
+  row.style.opacity = "1";
   appVolProc = av.proc;
   appVolLevel = Math.max(0, Math.min(100, Math.round(av.level)));
   appVolMuted = !!av.muted;
@@ -5031,10 +5117,6 @@ function renderAppVolume(av) {
   for (var i = 0; i < npVolBarEls.length; i++) {
     npVolBarEls[i].className = (i < activeCount) ? (appVolMuted ? "np_vol_bar on muted" : "np_vol_bar on") : "np_vol_bar";
   }
-  var pct = document.getElementById("np_vol_pct");
-  var btn = document.getElementById("np_vol_mute");
-  var icoOn = document.getElementById("np_ico_on");
-  var icoOff = document.getElementById("np_ico_off");
   if (pct) pct.textContent = appVolMuted ? ("Muted (" + appVolLevel + "%)") : (appVolLevel + "%");
   if (btn) btn.className = appVolMuted ? "np_vol_mute muted" : "np_vol_mute";
   if (icoOn) icoOn.style.display = appVolMuted ? "none" : "block";
@@ -5462,6 +5544,7 @@ function renderMediaHub(list, forceRebuild) {
       updateMhCardVol(m, item.app_vol || null);
     }
   }
+  layoutMediaHub();
 }
 
 function scheduleStatus(ms) {

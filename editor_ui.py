@@ -74,8 +74,25 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   .tab-pill.tab-media { background: #1d1830; border-color: #3d3166; color: #c4b5fd; }
   .tab-pill.tab-media.active { background: #2c2252; border-color: #818cf8; color: #fff; }
   .mh-preview {
-    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px;
+    flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 8px; min-height: 0;
   }
+  .mh-preview .banner-nowplay { flex: 1 1 0 !important; min-height: 0; }
+  .banner-nowplay.np_tight .np-src-bar { margin-bottom: 4px; }
+  .banner-nowplay.np_tight .np-src-seg { height: 34px; padding: 2px; }
+  .banner-nowplay.np_tight .np-art { width: 32px; height: 32px; }
+  .banner-nowplay.np_tight .np-prog-row { margin: 3px 0; }
+  .banner-nowplay.np_tight .np-appvol { height: 30px; padding: 2px 6px; margin-top: 4px; }
+  .banner-nowplay.np_tight .np-av-mute { width: 36px; height: 24px; }
+  .banner-nowplay.np_tight .np-av-track { height: 24px; }
+  .banner-nowplay.np_ultra { padding: 5px 10px; }
+  .banner-nowplay.np_ultra .np-src-bar { margin-bottom: 2px; }
+  .banner-nowplay.np_ultra .np-src-seg { height: 26px; padding: 2px; }
+  .banner-nowplay.np_ultra .np-src-opt { font-size: 11px; }
+  .banner-nowplay.np_ultra .np-art { width: 24px; height: 24px; }
+  .banner-nowplay.np_ultra .np-prog-row { margin: 2px 0; }
+  .banner-nowplay.np_ultra .np-appvol { height: 24px; padding: 1px 5px; margin-top: 3px; }
+  .banner-nowplay.np_ultra .np-av-mute { width: 30px; height: 18px; }
+  .banner-nowplay.np_ultra .np-av-track { height: 18px; }
   .tab-del-x {
     position: absolute; top: -6px; right: -6px; width: 17px; height: 17px;
     border-radius: 50%; background: #3f1d24; border: 1px solid #ef4444;
@@ -963,6 +980,12 @@ function fitTabletPreview() {
     col.style.gap = Math.max(2, Math.round((LAY.spacing ?? 8) * sc)) + "px";
   }
   document.getElementById("dev_scale_lbl").textContent = `${devW}×${devH} (${Math.round(sc * 100)}%)`;
+  const npEd = document.getElementById("ed_np_card");
+  if (npEd) {
+    const ch = npEd.clientHeight;
+    npEd.classList.toggle("np_tight", ch > 0 && ch < 215 && ch >= 165);
+    npEd.classList.toggle("np_ultra", ch > 0 && ch < 165);
+  }
 }
 
 window.addEventListener("resize", fitTabletPreview);
@@ -1465,7 +1488,7 @@ function applyLivePreview() {
               <div style="min-width:0;"><div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escAttr(s.title || "Nothing Playing")}</div><div style="font-size:12px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escAttr(s.artist || "")}</div></div>
             </div>
             <div class="np-prog-row"><span class="np-time">${fmtEd2(s.pos)}</span><div class="np-prog"><div class="np-prog-fill" style="width:${pct.toFixed(1)}%;background:${acc};"></div></div><span class="np-time r">${fmtEd2(s.dur)}</span></div>
-            <div class="np-ctrls" style="height:46px;"><div class="np-btn" style="border-radius:${rad}px;">◀◀</div><div class="np-btn seek" style="border-radius:${rad}px;">-5s</div><div class="np-btn prim" style="border-radius:${rad}px;background:${acc};border-color:${acc};">${s.playing ? "❚❚" : "▶"}</div><div class="np-btn seek" style="border-radius:${rad}px;">+5s</div><div class="np-btn" style="border-radius:${rad}px;">▶▶</div></div>
+            <div class="np-stage" style="flex:1;min-height:0;"><div class="np-ctrls" style="height:100%;"><div class="np-btn" style="border-radius:${rad}px;">◀◀</div><div class="np-btn seek" style="border-radius:${rad}px;">-5s</div><div class="np-btn prim" style="border-radius:${rad}px;background:${acc};border-color:${acc};">${s.playing ? "❚❚" : "▶"}</div><div class="np-btn seek" style="border-radius:${rad}px;">+5s</div><div class="np-btn" style="border-radius:${rad}px;">▶▶</div></div></div>
             ${av && av.proc ? `<div class="np-appvol"><div class="np-av-mute${avMuted ? " muted" : ""}">${avMuted ? "🔇" : "🔊"}</div><div class="np-av-track"><div class="np-av-bars">${bars}</div><div class="np-av-pct">${avMuted ? `Muted (${avLvl}%)` : `${avLvl}%`}</div></div></div>` : ""}
           </div>`;
         }).join("");
