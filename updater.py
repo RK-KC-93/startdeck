@@ -177,7 +177,7 @@ def apply_update(download_url):
         src_root = ext_dir
         if len(entries) == 1 and os.path.isdir(os.path.join(ext_dir, entries[0])):
             candidate = os.path.join(ext_dir, entries[0])
-            if os.path.exists(os.path.join(candidate, "deck.py")):
+            if os.path.exists(os.path.join(candidate, "StartDeck.exe")) or os.path.exists(os.path.join(candidate, "deck.py")):
                 src_root = candidate
 
         if getattr(sys, "frozen", False):
@@ -187,15 +187,22 @@ def apply_update(download_url):
             dst_esc = SCRIPT_DIR.replace("'", "''")
             tmp_esc = tmp_dir.replace("'", "''")
             ps1 = (
-                "Get-Process StartDeck,sensor_helper,audio_helper -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
-                "Start-Sleep -Milliseconds 1200\n"
+                "$ErrorActionPreference = 'Continue'\n"
                 f"$src = '{src_esc}'\n"
                 f"$dst = '{dst_esc}'\n"
-                "$skip = @('deck_config.json','deck_usage.json','deck_apps.json','icon_cache')\n"
-                "Get-ChildItem -LiteralPath $src -Force | ForEach-Object {\n"
-                "  if ($skip -contains $_.Name) { return }\n"
-                "  Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force\n"
+                "$log = Join-Path $dst 'update.log'\n"
+                "Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 's') + '] Applying update from ' + $src + ' to ' + $dst)\n"
+                "Get-Process StartDeck,sensor_helper,audio_helper -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\n"
+                "for ($i = 0; $i -lt 20; $i++) {\n"
+                "  $alive = Get-Process StartDeck,sensor_helper,audio_helper -ErrorAction SilentlyContinue\n"
+                "  if (-not $alive) { break }\n"
+                "  Start-Sleep -Milliseconds 500\n"
                 "}\n"
+                "Start-Sleep -Milliseconds 500\n"
+                "$rc = 0\n"
+                "& robocopy $src $dst /E /IS /IT /R:5 /W:1 /NP /NFL /NDL /XF deck_config.json deck_usage.json deck_apps.json update.log /XD icon_cache | Out-Null\n"
+                "$rc = $LASTEXITCODE\n"
+                "Add-Content -LiteralPath $log -Value ('[' + (Get-Date -Format 's') + '] robocopy exit=' + $rc)\n"
                 "$exe = Join-Path $dst 'StartDeck.exe'\n"
                 "if (Test-Path $exe) { Start-Process -FilePath $exe -WorkingDirectory $dst }\n"
                 f"Start-Sleep -Seconds 2; Remove-Item -LiteralPath '{tmp_esc}' -Recurse -Force -ErrorAction SilentlyContinue\n"

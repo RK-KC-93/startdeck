@@ -139,6 +139,25 @@ CONFIG = {}
 CONFIG_REV = 1
 USAGE_LOCK = threading.Lock()
 APP_USAGE = {}
+DEVICES_LOCK = threading.Lock()
+CONNECTED_DEVICES = {}
+
+
+def _classify_device(ua, is_app=False):
+    u = (ua or "").lower()
+    if is_app:
+        return "Android App"
+    if "playbook" in u or "rim tablet" in u:
+        return "BlackBerry PlayBook"
+    if "ipad" in u:
+        return "iPad"
+    if "iphone" in u:
+        return "iPhone"
+    if "android" in u:
+        return "Android Browser"
+    if "windows" in u or "macintosh" in u or "x11" in u:
+        return "PC Browser"
+    return "Browser"
 
 
 def _load_usage():
@@ -3309,6 +3328,42 @@ HTML = """<!DOCTYPE html>
     text-overflow: ellipsis;
     padding: 0 4px;
   }
+  body.compact-h .np_src_seg { height: 32px; padding: 2px; }
+  body.compact-h td.np_src_opt { font-size: 12px; }
+  body.compact-h #thumb { width: 30px; height: 30px; }
+  body.compact-h #song { font-size: 13px; }
+  body.compact-h #artist { font-size: 10px; }
+  body.compact-h .prog_touch { padding: 4px 0; }
+  body.compact-h .np_appvol_card { height: 28px; padding: 2px 6px; }
+  body.compact-h .np_vol_mute { width: 34px; height: 22px; }
+  body.compact-h .np_vol_track { height: 22px; }
+  body.compact-h .val { font-size: 17px; }
+  body.compact-h .label, body.compact-h .sub { font-size: 9px; }
+  body.compact-h .app_ico, body.compact-h td.btn svg { width: 24px; height: 24px; }
+  body.compact-h .card { font-size: 12px; }
+  body.compact-h #clk_time { font-size: 56px; }
+  body.compact-h #clk_date { font-size: 15px; }
+  body.compact-h td.tab { font-size: 11px; }
+  body.compact-w .val { font-size: 18px; }
+  body.compact-w td.tab { font-size: 11px; }
+  body.compact-w table.nav { border-spacing: 4px 2px; }
+  body.compact-w #clk_time { font-size: 58px; }
+  body.compact-w .vol_mute_btn { width: 44px; }
+  body.compact-w .card.volcard { padding: 6px 8px; }
+  body.compact-w .card.nowplay { padding: 6px 8px; }
+  body.large-scr #clk_time { font-size: 108px; }
+  body.large-scr .val { font-size: 26px; }
+  body.large-scr .app_ico, body.large-scr td.btn svg { width: 42px; height: 42px; }
+  body.large-scr .card { font-size: 16px; }
+  body.large-scr td.tab { font-size: 15px; }
+  #nowplay_card.np_tight .np_src_bar { margin-bottom: 3px; }
+  #nowplay_card.np_tight .np_src_seg { height: 30px; padding: 2px; }
+  #nowplay_card.np_tight #thumb { width: 28px; height: 28px; }
+  #nowplay_card.np_tight .prog_touch { padding: 3px 0; }
+  #nowplay_card.np_tight .np_stage { padding: 2px 2px 0 2px; }
+  #nowplay_card.np_tight .np_appvol_card { height: 26px; padding: 2px 6px; }
+  #nowplay_card.np_tight .np_vol_mute { height: 20px; width: 32px; }
+  #nowplay_card.np_tight .np_vol_track { height: 20px; }
 </style>
 </head>
 <body>
@@ -3838,7 +3893,27 @@ function renderNav() {
 
 var activeRows = [];
 
+function setBodyClassFlag(cls, on) {
+  var b = document.body;
+  if (!b) return;
+  var parts = (b.className || "").split(" ");
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] && parts[i] !== cls) out.push(parts[i]);
+  }
+  if (on) out.push(cls);
+  b.className = out.join(" ");
+}
+
 function layoutRows() {
+  var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+  var vh = window.innerHeight || document.documentElement.clientHeight || 600;
+  var sh = document.getElementById("deck_shell");
+  if (sh) sh.style.height = Math.max(200, vh - 16) + "px";
+  setBodyClassFlag("compact-h", vh < 520);
+  setBodyClassFlag("compact-w", vw < 480);
+  setBodyClassFlag("large-scr", vw >= 1200 && vh >= 760);
+
   var area = document.getElementById("main_area");
   var H = area ? area.clientHeight : 0;
   if (H <= 0) return;
@@ -3876,11 +3951,21 @@ function layoutRows() {
   if (totalFlex < 1) totalFlex = 1;
   var availH = Math.max(0, H - (k - 1) * sp);
   var used = 0;
+  var npEl = document.getElementById("row_nowplay");
+  var npCard = document.getElementById("nowplay_card");
   for (var j = 0; j < k; j++) {
     var rh = (j === k - 1) ? Math.max(0, availH - used) : Math.floor(availH * activeRows[j].flex / totalFlex);
     used += rh;
     activeRows[j].el.style.height = rh + "px";
     activeRows[j].el.style.marginBottom = (j < k - 1 ? sp : 0) + "px";
+    if (npCard && activeRows[j].el === npEl) {
+      var hasTight = (" " + npCard.className + " ").indexOf(" np_tight ") !== -1;
+      if (rh < 195 && !hasTight) {
+        npCard.className = npCard.className + " np_tight";
+      } else if (rh >= 195 && hasTight) {
+        npCard.className = npCard.className.replace(" np_tight", "");
+      }
+    }
   }
 }
 
@@ -5365,6 +5450,17 @@ function enterOffline() {
   applyPlayIcons(false);
 }
 
+var clientId = "";
+try {
+  clientId = localStorage.getItem("deck_cid") || "";
+  if (!clientId) {
+    clientId = "d" + Math.floor(Math.random() * 100000000);
+    localStorage.setItem("deck_cid", clientId);
+  }
+} catch (e) {
+  clientId = "d" + Math.floor(Math.random() * 100000000);
+}
+
 function updateStatus() {
   if (statusBusy) return;
   statusBusy = true;
@@ -5468,7 +5564,11 @@ function updateStatus() {
       scheduleStatus(600);
     }
   };
-  x.open("GET", "/status?t=" + new Date().getTime(), true);
+  var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  var isAppFlag = (window.StartDeckNative && window.StartDeckNative.isApp && window.StartDeckNative.isApp()) ? "1" : "0";
+  var q = "/status?t=" + new Date().getTime() + "&w=" + vw + "&h=" + vh + "&app=" + isAppFlag + "&tab=" + encodeURIComponent(currentTab || "home") + "&cid=" + encodeURIComponent(clientId);
+  x.open("GET", q, true);
   x.send();
 }
 
@@ -5758,11 +5858,44 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
             self.end_headers()
             self.wfile.write(data)
+        elif self.path.startswith("/api/devices"):
+            if not self._is_local():
+                self._send_bytes(403, "application/json", b'{"ok":false,"error":"Localhost only"}')
+                return
+            now_ts = time.time()
+            with DEVICES_LOCK:
+                devs = [dict(v) for v in CONNECTED_DEVICES.values() if now_ts - v.get("last_seen", 0) <= 15.0]
+            devs.sort(key=lambda d: d.get("last_seen", 0), reverse=True)
+            self._send_bytes(200, "application/json", json.dumps({"devices": devs}).encode("utf-8"))
         elif self.path.startswith("/audio"):
             with STATE_LOCK:
                 aud = list(STATE.get("audio") or [0] * 32)
             self._send_bytes(200, "application/json", json.dumps({"b": aud}).encode("utf-8"))
         elif self.path.startswith("/status"):
+            try:
+                qs = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                dw = int((qs.get("w") or ["0"])[0])
+                dh = int((qs.get("h") or ["0"])[0])
+                if dw > 0 and dh > 0:
+                    is_app = (qs.get("app") or ["0"])[0] == "1"
+                    cid = (qs.get("cid") or [""])[0][:24]
+                    tab_now = (qs.get("tab") or ["home"])[0][:32]
+                    ip = self.client_address[0]
+                    dev_key = f"{ip}|{cid}" if cid else ip
+                    ua = self.headers.get("User-Agent", "")
+                    with DEVICES_LOCK:
+                        CONNECTED_DEVICES[dev_key] = {
+                            "id": dev_key,
+                            "ip": ip,
+                            "name": _classify_device(ua, is_app),
+                            "w": dw,
+                            "h": dh,
+                            "app": is_app,
+                            "tab": tab_now,
+                            "last_seen": time.time(),
+                        }
+            except Exception:
+                pass
             with STATE_LOCK:
                 media_copy = dict(STATE["media"])
                 if media_copy.get("playing") and media_copy.get("dur", 0) > 0 and _media_pos_ts > 0:

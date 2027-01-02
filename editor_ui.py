@@ -104,8 +104,21 @@ EDITOR_HTML = r"""<!DOCTYPE html>
   }
   .device-bar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    margin-bottom: 10px; font-size: 12px; color: #94a3b8;
+    margin-bottom: 6px; font-size: 12px; color: #94a3b8;
   }
+  .conn-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 8px; font-size: 12px; color: #94a3b8;
+  }
+  .conn-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: #141824; border: 1px solid #2b3248; color: #cbd5e1;
+    font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .conn-chip:hover { border-color: #6366f1; color: #fff; }
+  .conn-chip.active { background: #1e1b4b; border-color: #818cf8; color: #fff; }
+  .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 6px #4ade80; }
   .device-bar select, .device-bar input[type="number"] {
     background: #1d2130; color: #f1f5f9; border: 1px solid #334155;
     border-radius: 6px; padding: 4px 8px; font-size: 12px;
@@ -163,6 +176,27 @@ EDITOR_HTML = r"""<!DOCTYPE html>
     background: #000000; border-radius: 8px; overflow: hidden;
     display: flex; flex-direction: column; padding: 6px;
   }
+  .tablet-screen.compact-h .np-src-seg { height: 32px; padding: 2px; }
+  .tablet-screen.compact-h .np-src-opt { font-size: 12px; }
+  .tablet-screen.compact-h .np-art { width: 30px; height: 30px; }
+  .tablet-screen.compact-h .np-prog-row { margin: 3px 0; }
+  .tablet-screen.compact-h .np-appvol { height: 28px; padding: 2px 6px; }
+  .tablet-screen.compact-h .np-av-mute { width: 34px; height: 22px; }
+  .tablet-screen.compact-h .np-av-track { height: 22px; }
+  .tablet-screen.compact-h .stat-mock .val { font-size: 17px; }
+  .tablet-screen.compact-h .stat-mock .lbl, .tablet-screen.compact-h .stat-mock .sub { font-size: 9px; }
+  .tablet-screen.compact-h .tile-card img { width: 24px; height: 24px; }
+  .tablet-screen.compact-h .tile-lbl { font-size: 12px; }
+  .tablet-screen.compact-h .tablet-tab { font-size: 11px; }
+  .tablet-screen.compact-w .stat-mock .val { font-size: 18px; }
+  .tablet-screen.compact-w .tablet-tab { font-size: 11px; }
+  .tablet-screen.compact-w .ed-vol-mute { width: 44px; }
+  .tablet-screen.compact-w .banner-volume { padding: 6px 8px; }
+  .tablet-screen.compact-w .banner-nowplay { padding: 6px 8px; }
+  .tablet-screen.large-scr .stat-mock .val { font-size: 26px; }
+  .tablet-screen.large-scr .tile-card img { width: 42px; height: 42px; }
+  .tablet-screen.large-scr .tile-lbl { font-size: 16px; }
+  .tablet-screen.large-scr .tablet-tab { font-size: 15px; }
   .tablet-main {
     position: relative; z-index: 1;
     height: 89%; display: flex; flex-direction: column; overflow: hidden;
@@ -473,6 +507,10 @@ EDITOR_HTML = r"""<!DOCTYPE html>
         <span id="dev_scale_lbl" style="margin-left:auto;color:#64748b;"></span>
         <button class="primary sm" id="btn_add_tile" onclick="addTile()">+ Add Tile</button>
       </div>
+      <div class="conn-bar" id="conn_bar">
+        <span>Connected:</span>
+        <span id="conn_list" style="color:#64748b;">No devices connected</span>
+      </div>
       <div class="tablet-stage" id="tablet_stage">
         <div class="row-flex-gutter" id="row_flex_gutter">
           <div class="row-flex-col" id="row_flex_col"></div>
@@ -600,6 +638,7 @@ async function init() {
   }
   renderAll();
   pollLivePreview();
+  pollConnectedDevices();
   pollAudioPreview();
   drawEditorWave();
   setInterval(applyLivePreview, 1000);
@@ -790,6 +829,8 @@ function renderTabOpts() {
 let devW = 1024;
 let devH = 600;
 let devPreset = "playbook|1024x600";
+let followedDeviceId = "";
+let lastConnectedDevices = [];
 try {
   const savedDev = JSON.parse(localStorage.getItem("deck_ed_dev") || "null");
   if (savedDev && savedDev.w && savedDev.h) {
@@ -799,8 +840,60 @@ try {
   }
 } catch (e) {}
 
+function followDevice(devId) {
+  const dev = lastConnectedDevices.find(d => d.id === devId);
+  if (!dev) return;
+  followedDeviceId = dev.id;
+  devW = Math.max(320, Math.min(2560, parseInt(dev.w, 10) || 1024));
+  devH = Math.max(320, Math.min(2560, parseInt(dev.h, 10) || 600));
+  devPreset = "custom";
+  document.getElementById("dev_preset").value = "custom";
+  document.getElementById("dev_w").value = devW;
+  document.getElementById("dev_h").value = devH;
+  renderConnectedDevices();
+  fitTabletPreview();
+}
+
+function renderConnectedDevices() {
+  const box = document.getElementById("conn_list");
+  if (!box) return;
+  if (!lastConnectedDevices.length) {
+    box.innerHTML = `<span style="color:#64748b;">No devices connected</span>`;
+    return;
+  }
+  box.innerHTML = lastConnectedDevices.map(d => {
+    const act = (d.id === followedDeviceId) ? " active" : "";
+    const orient = d.h > d.w ? "Port" : "Land";
+    return `<button type="button" class="conn-chip${act}" onclick="followDevice('${d.id.replace(/'/g, "\\'")}')" title="${d.ip} • Tab: ${d.tab || 'home'}"><span class="conn-dot"></span>${d.name} (${d.w}&times;${d.h} ${orient})</button>`;
+  }).join("");
+}
+
+async function pollConnectedDevices() {
+  try {
+    const r = await fetch("/api/devices?t=" + Date.now());
+    if (r.ok) {
+      const d = await r.json();
+      lastConnectedDevices = d.devices || [];
+      if (followedDeviceId) {
+        const hit = lastConnectedDevices.find(x => x.id === followedDeviceId);
+        if (hit && (hit.w !== devW || hit.h !== devH)) {
+          devW = Math.max(320, Math.min(2560, parseInt(hit.w, 10) || devW));
+          devH = Math.max(320, Math.min(2560, parseInt(hit.h, 10) || devH));
+          document.getElementById("dev_w").value = devW;
+          document.getElementById("dev_h").value = devH;
+          fitTabletPreview();
+        }
+      }
+      renderConnectedDevices();
+    }
+  } catch (e) {}
+  setTimeout(pollConnectedDevices, 2000);
+}
+
 function applyDevicePreset(val) {
   if (val !== "custom") {
+    followedDeviceId = "";
+    renderConnectedDevices();
     const isPort = devH > devW;
     const sizePart = val.indexOf("|") !== -1 ? val.split("|")[1] : val;
     const parts = sizePart.split("x");
@@ -817,6 +910,8 @@ function applyDevicePreset(val) {
 }
 
 function applyCustomSize() {
+  followedDeviceId = "";
+  renderConnectedDevices();
   devW = Math.max(320, Math.min(2560, parseInt(document.getElementById("dev_w").value, 10) || 1024));
   devH = Math.max(320, Math.min(2560, parseInt(document.getElementById("dev_h").value, 10) || 600));
   devPreset = "custom";
@@ -826,6 +921,8 @@ function applyCustomSize() {
 }
 
 function setOrientation(mode) {
+  followedDeviceId = "";
+  renderConnectedDevices();
   const wantPortrait = (mode === "portrait");
   const isPortrait = devH > devW;
   if (wantPortrait !== isPortrait) {
@@ -849,6 +946,9 @@ function fitTabletPreview() {
   if (!stage || !bezel || !screen) return;
   screen.style.width = devW + "px";
   screen.style.height = devH + "px";
+  screen.classList.toggle("compact-h", devH < 520);
+  screen.classList.toggle("compact-w", devW < 480);
+  screen.classList.toggle("large-scr", devW >= 1200 && devH >= 760);
   const bw = devW + 34;
   const bh = devH + 34;
   bezel.style.width = bw + "px";
