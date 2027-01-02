@@ -1,7 +1,7 @@
 import re
 
 APP_NAME = "StartDeck"
-VERSION = "0.1.0+11"
+VERSION = "0.1.1+12"
 CHANNEL = "prerelease"
 GITHUB_REPO = "RK-KC-93/startdeck"
 

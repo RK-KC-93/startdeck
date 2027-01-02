@@ -6,7 +6,9 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 
 from version import CHANNEL, GITHUB_REPO, VERSION, parse_version
@@ -24,8 +26,64 @@ PRESERVE_NAMES = {
 }
 
 
+def _check_via_atom(repo, current_version, channel):
+    """Fetch GitHub releases.atom (no REST API rate limit) and filter by channel."""
+    atom_url = f"https://github.com/{repo}/releases.atom"
+    req = urllib.request.Request(
+        atom_url,
+        headers={"User-Agent": f"StartDeck/{current_version}"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        xml_bytes = resp.read()
+    root = ET.fromstring(xml_bytes)
+    ns = "{http://www.w3.org/2005/Atom}"
+    want_pre = (channel == "prerelease")
+    candidates = []
+    for entry in root.findall(f"{ns}entry"):
+        id_el = entry.find(f"{ns}id")
+        title_el = entry.find(f"{ns}title")
+        link_el = entry.find(f"{ns}link")
+        if id_el is None or not id_el.text:
+            continue
+        raw_tag = id_el.text.strip().rsplit("/", 1)[-1]
+        if not raw_tag:
+            continue
+        title = (title_el.text or "").strip() if title_el is not None else raw_tag
+        t_low = title.lower()
+        is_pre = ("staging" in t_low or "pre" in t_low)
+        if is_pre != want_pre:
+            continue
+        rel_url = link_el.attrib.get("href", "") if link_el is not None else ""
+        candidates.append((parse_version(raw_tag), raw_tag, title, rel_url))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    _, raw_tag, title, rel_url = candidates[0]
+    latest_ver = raw_tag.lstrip("vV")
+    has_update = parse_version(latest_ver) > parse_version(current_version)
+    q_tag = urllib.parse.quote(raw_tag, safe="")
+    download_url = f"https://github.com/{repo}/releases/download/{q_tag}/StartDeck-{q_tag}-win64.zip"
+    return {
+        "ok": True,
+        "current": current_version,
+        "latest": latest_ver or current_version,
+        "channel": channel,
+        "has_update": has_update,
+        "release_url": rel_url or f"https://github.com/{repo}/releases/tag/{q_tag}",
+        "notes": title,
+        "download_url": download_url,
+    }
+
+
 def check_for_update(repo=GITHUB_REPO, current_version=VERSION, channel=CHANNEL):
-    """Query GitHub Releases and filter strictly by channel ('prerelease' vs 'release')."""
+    """Query GitHub Releases (Atom feed primary to avoid API rate limits, REST fallback)."""
+    try:
+        atom_res = _check_via_atom(repo, current_version, channel)
+        if atom_res is not None:
+            return atom_res
+    except Exception:
+        pass
+
     url = f"https://api.github.com/repos/{repo}/releases?per_page=20"
     req = urllib.request.Request(
         url,
@@ -49,6 +107,8 @@ def check_for_update(repo=GITHUB_REPO, current_version=VERSION, channel=CHANNEL)
                 "notes": "No releases published yet.",
                 "download_url": "",
             }
+        if e.code in (403, 429):
+            return {"ok": False, "error": f"GitHub API rate limit (HTTP {e.code}). Try again in a few minutes."}
         return {"ok": False, "error": f"GitHub API HTTP {e.code}"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
