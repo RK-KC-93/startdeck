@@ -5712,7 +5712,13 @@ function updateStatus() {
   var vw = window.innerWidth || document.documentElement.clientWidth || 0;
   var vh = window.innerHeight || document.documentElement.clientHeight || 0;
   var isAppFlag = (window.StartDeckNative && window.StartDeckNative.isApp && window.StartDeckNative.isApp()) ? "1" : "0";
-  var q = "/status?t=" + new Date().getTime() + "&w=" + vw + "&h=" + vh + "&app=" + isAppFlag + "&tab=" + encodeURIComponent(currentTab || "home") + "&cid=" + encodeURIComponent(clientId);
+  var devName = "";
+  try {
+    if (window.StartDeckNative && window.StartDeckNative.getDeviceName) {
+      devName = window.StartDeckNative.getDeviceName() || "";
+    }
+  } catch (eDn) {}
+  var q = "/status?t=" + new Date().getTime() + "&w=" + vw + "&h=" + vh + "&app=" + isAppFlag + "&tab=" + encodeURIComponent(currentTab || "home") + "&cid=" + encodeURIComponent(clientId) + (devName ? ("&dn=" + encodeURIComponent(devName)) : "");
   x.open("GET", q, true);
   x.send();
 }
@@ -6070,10 +6076,11 @@ class Handler(BaseHTTPRequestHandler):
                     is_app = (qs.get("app") or ["0"])[0] == "1"
                     cid = (qs.get("cid") or [""])[0][:24]
                     tab_now = (qs.get("tab") or ["home"])[0][:32]
+                    dn = (qs.get("dn") or [""])[0].strip()[:40]
                     ip = self.client_address[0]
                     dev_key = cid if cid else ip
                     ua = self.headers.get("User-Agent", "")
-                    cls_name = _classify_device(ua, is_app)
+                    cls_name = dn if dn else _classify_device(ua, is_app)
                     with DEVICES_LOCK:
                         CONNECTED_DEVICES[dev_key] = {
                             "id": dev_key,
@@ -6100,12 +6107,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "layout": None,
                             }
                             _save_config_locked()
-                        elif ex.get("w") != dw or ex.get("h") != dh or ex.get("ip") != ip or ex.get("app") != is_app:
-                            ex["w"] = dw
-                            ex["h"] = dh
-                            ex["ip"] = ip
-                            ex["app"] = is_app
-                            _save_config_locked()
+                        else:
+                            need_upgrade = bool(dn and ex.get("name") in ("", "Device", "Android App", "Android Browser"))
+                            if need_upgrade or ex.get("w") != dw or ex.get("h") != dh or ex.get("ip") != ip or ex.get("app") != is_app:
+                                if need_upgrade:
+                                    ex["name"] = dn
+                                ex["w"] = dw
+                                ex["h"] = dh
+                                ex["ip"] = ip
+                                ex["app"] = is_app
+                                _save_config_locked()
             except Exception:
                 pass
             with STATE_LOCK:

@@ -524,9 +524,30 @@ tick();setInterval(tick,1000);setInterval(shiftCenter,60000);
         }.start()
     }
 
+    private fun getDeviceDisplayName(): String {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                val dn = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+                if (!dn.isNullOrBlank()) return dn.trim().take(40)
+            }
+        } catch (_: Exception) {
+        }
+        val mfg = (Build.MANUFACTURER ?: "").trim()
+        val mdl = (Build.MODEL ?: "").trim()
+        val raw = when {
+            mdl.isEmpty() -> "Android App"
+            mfg.isEmpty() || mdl.lowercase().startsWith(mfg.lowercase()) -> mdl
+            else -> "$mfg $mdl"
+        }
+        return raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }.take(40)
+    }
+
     inner class StartDeckBridge {
         @JavascriptInterface
         fun isApp(): Boolean = true
+
+        @JavascriptInterface
+        fun getDeviceName(): String = getDeviceDisplayName()
 
         @JavascriptInterface
         fun getVersionCode(): Int = getInstalledVersionCode()
